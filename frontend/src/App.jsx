@@ -3,6 +3,8 @@ import { LayoutDashboard, Database, Layers, MapPin, Sparkles, Settings as Settin
 import Login from './components/Login';
 import Logo from './components/Logo';
 import SaleDialogHost from './components/SaleDialogHost';
+import MilestoneCelebration from './components/MilestoneCelebration';
+import { MILESTONES_CHECK, WISHLIST_FULFILLED } from './utils/milestones';
 import { App as CapacitorApp } from '@capacitor/app';
 import { pushBackGuard } from './utils/useBackGuard';
 import { useT } from './utils/i18n';
@@ -58,6 +60,10 @@ function ChunkFallback() {
   return <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '4rem', color: 'var(--text-secondary)' }}><div className="spinner" aria-label={t('common.loading')} /></div>;
 }
 
+// Writes that can add copies: they may fulfil wishlist entries and reach milestones.
+const isAcquisition = (url, method) => Boolean(method) && String(method).toUpperCase() !== 'GET'
+  && /^\/api\/(collection(\/bulk-add|\/bulk|\/\d+)?$|scan-queue\/add|import|sealed|trade\/requests\/\d+\/complete)/.test(url.split('?')[0]);
+
 // Preserve authentication handling and invalidate valuation only after a successful sealed write.
 const originalFetch = window.fetch;
 window.fetch = function (input, options = {}) {
@@ -72,6 +78,13 @@ window.fetch = function (input, options = {}) {
     if (response.status === 401 && !isPublicOrAuthRoute) window.dispatchEvent(new Event('bindarr_logout'));
     if (response.ok && isSealedMutation(input, options, window.location.origin)) {
       window.dispatchEvent(new Event(VALUATION_CHANGED));
+    }
+    if (response.ok && isAcquisition(url, finalOptions.method)) {
+      window.dispatchEvent(new Event(MILESTONES_CHECK));
+      response.clone().json().then(body => {
+        const count = Array.isArray(body?.wishlist_fulfilled) ? body.wishlist_fulfilled.length : Number(body?.wishlist_fulfilled) || 0;
+        if (count > 0) window.dispatchEvent(new CustomEvent(WISHLIST_FULFILLED, { detail: { count } }));
+      }).catch(() => {});
     }
     return response;
   });
@@ -345,6 +358,7 @@ function App() {
         </div>
       </header>
       <SaleDialogHost showToast={showToast} />
+      <MilestoneCelebration showToast={showToast} />
       <main style={{ flex: 1, marginTop: '1rem' }}>
         {mountedTabs.map(tab => <div key={tab} className={tab === activeTab ? 'tab-pane view-transition' : 'tab-pane tab-pane-hidden'}><ErrorBoundary active={tab === activeTab} t={t}><Suspense fallback={<ChunkFallback />}>{renderTab(tab)}</Suspense></ErrorBoundary></div>)}
       </main>

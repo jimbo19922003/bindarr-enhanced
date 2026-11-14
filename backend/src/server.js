@@ -60,6 +60,7 @@ const authRoutes = require('./routes/auth');
 const sharedRoutes = require('./routes/shared');
 const adminRoutes = require('./routes/admin');
 const collectionRoutes = require('./routes/collection');
+const collectionExtrasRoutes = require('./routes/collectionExtras');
 const storageRoutes = require('./routes/storage');
 const statsRoutes = require('./routes/stats');
 const importExportRoutes = require('./routes/importExport');
@@ -291,6 +292,10 @@ db.initDb()
     const splitCount = await splitStackedEntries(db);
     if (splitCount > 0) console.log(`Split ${splitCount} stacked collection copies into individual rows.`);
 
+    collectionExtrasRoutes.photos.sweepOrphans()
+      .then(count => { if (count) console.log(`Removed ${count} photos of copies no longer in any collection.`); })
+      .catch(err => console.warn('Copy photo sweep skipped:', err.code || err.message));
+
     // Sync sets on startup (both games). WHICH Pokémon provider fills the `sets`
     // table follows the same setting the cards do — this used to be pokemontcg.io
     // unconditionally, so a TCGdex install browsed a set list numbered by a
@@ -433,7 +438,7 @@ app.use(compression());
 app.use('/api/auth', authRoutes);
 app.use('/api/shared', sharedRoutes);
 const tradeRouters = require('./routes/tradePortal').createTradeRouters(
-  require('./utils/tradePortal').createTradePortal({ db })
+  require('./utils/tradePortal').createTradePortal({ db, photos: collectionExtrasRoutes.photos })
 );
 app.use('/api/trade-public', (req, res, next) => dbReady ? next() : res.status(503).json({ error: 'Database initializing' }), tradeRouters.publicRouter);
 // Admin carries its own authenticateToken + requireAdmin, so it sits above the
@@ -464,6 +469,7 @@ app.use(BIG_BODY_PATHS, express.json({ limit: '15mb' }));
 
 // --- AUTHENTICATED API ROUTES ---
 app.use('/api/sales', (req,res,next) => dbReady ? next() : res.status(503).json({error:'Database initializing'}), require('./routes/sales').createRouter({service:require('./utils/salesApplication').createSalesApplication({connect:() => require('./utils/salesRepository').openConnection(db.dbPath)})}));
+app.use('/api', collectionExtrasRoutes);
 app.use('/api', collectionRoutes);
 app.use('/api', storageRoutes);
 app.use('/api', statsRoutes);

@@ -1,4 +1,5 @@
 import OpeningBasisPanel from './OpeningBasisPanel';
+import CopyPhotos from './CopyPhotos';
 import { useState, useEffect, useRef } from 'react';
 import { X, MapPin, Trash2, Star, Maximize2, ExternalLink, Search, Layers, RefreshCw, FlipHorizontal2 } from 'lucide-react';
 import { getCardDisplayName } from '../utils/langHelper';
@@ -61,6 +62,7 @@ function CardInspectorModal({ card: incoming, onClose, onUpdate, onDeleted, show
   const [locationId, setLocationId] = useState('');
   const [isTrade, setIsTrade] = useState(0);
   const [favorite, setFavorite] = useState(0);
+  const [grail, setGrail] = useState(false);
   const [listType, setListType] = useState('collection');
   const [notes, setNotes] = useState('');
   const [grader, setGrader] = useState('Raw');
@@ -118,6 +120,7 @@ function CardInspectorModal({ card: incoming, onClose, onUpdate, onDeleted, show
     setPurchasePrice(card.purchase_price || 0);
     setLocationId(card.location_id || '');
     setIsTrade(card.is_trade ? 1 : 0);
+    setGrail(Boolean(card.is_grail));
     setFavorite(card.favorite ? 1 : 0);
     setListType(card.list_type || 'collection');
     setNotes(card.notes || '');
@@ -257,6 +260,22 @@ function CardInspectorModal({ card: incoming, onClose, onUpdate, onDeleted, show
       showToast && showToast(t('common.errBackend'));
     } finally {
       setFetchingValue(false);
+    }
+  };
+
+  const toggleGrail = async () => {
+    const next = !grail;
+    setGrail(next);
+    try {
+      const response = await fetch(`/api/collection/${card.entry_id}/grail`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_grail: next }),
+      });
+      if (!response.ok) throw new Error();
+      card.is_grail = next ? 1 : 0;
+      onUpdate?.();
+    } catch {
+      setGrail(!next);
+      showToast?.(t('inspector.errUpdate'));
     }
   };
 
@@ -558,6 +577,9 @@ function CardInspectorModal({ card: incoming, onClose, onUpdate, onDeleted, show
           </div>
 
           {mode === 'view' && <OpeningBasisPanel entryId={targetEntryId} />}
+          {mode === 'view' && card?.entry_id && listType === 'collection' && (
+            <CopyPhotos key={card.entry_id} entryId={card.entry_id} isTrade={isTrade === 1} showToast={showToast} />
+          )}
           {mode === 'view' && saleTarget && <div><button type="button" className="btn btn-primary" onClick={() => window.dispatchEvent(new CustomEvent('bindarr_sell_item', { detail: { ...saleTarget, onSold: () => { onUpdate?.(); onClose?.(); } } }))}>Sell this copy</button></div>}
 
           {mode === 'edit' ? (
@@ -850,6 +872,19 @@ function CardInspectorModal({ card: incoming, onClose, onUpdate, onDeleted, show
                     onClick={() => handleQuickToggle('is_trade', isTrade === 1 ? 0 : 1)}
                   >
                     {t(isTrade === 1 ? 'inspector.removeTrade' : 'inspector.markTrade')}
+                  </button>
+                )}
+
+                {activeCard.list_type === 'wishlist' && card?.entry_id && (
+                  <button
+                    type="button"
+                    className={`btn ${grail ? 'btn-primary' : 'btn-secondary'}`}
+                    aria-pressed={grail}
+                    disabled={toggling}
+                    onClick={toggleGrail}
+                    title={t('grail.hint')}
+                  >
+                    {t(grail ? 'grail.remove' : 'grail.mark')}
                   </button>
                 )}
 

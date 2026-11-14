@@ -154,3 +154,6 @@
   .trade-public { padding: 0.75rem; }
   .trade-card-list { max-height: 50vh; }
 }
+
+.trade-photos { margin: 0; padding: 0 0.75rem 0.4rem; text-align: right; }
+.trade-photos a { color: var(--accent-blue); }

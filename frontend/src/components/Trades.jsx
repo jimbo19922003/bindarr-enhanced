@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Inbox, BookOpen, History, Settings as SettingsIcon } from 'lucide-react';
+import { Inbox, BookOpen, History, Settings as SettingsIcon, Sparkles } from 'lucide-react';
 import { useT } from '../utils/i18n';
 import { tradeApi, TRADES_CHANGED } from '../utils/tradeApi';
 import TradeInbox from './trades/TradeInbox';
 import TradeBinders from './trades/TradeBinders';
 import TradeHistory from './trades/TradeHistory';
 import TradeSettings from './trades/TradeSettings';
+import TradeSuggestions from './trades/TradeSuggestions';
 import './TradePortal.css';
 import './Trades.css';
 
 const VIEWS = [
   { id: 'inbox', icon: Inbox, label: 'trades.tab.inbox' },
   { id: 'binders', icon: BookOpen, label: 'trades.tab.binders' },
+  { id: 'suggestions', icon: Sparkles, label: 'trades.tab.suggestions' },
   { id: 'history', icon: History, label: 'trades.tab.history' },
   { id: 'settings', icon: SettingsIcon, label: 'trades.tab.settings' },
 ];
@@ -56,6 +58,7 @@ export default function Trades({ user, showToast, onUpdate }) {
     </div>
     {view === 'inbox' && <TradeInbox showToast={showToast} onUpdate={onUpdate} />}
     {view === 'binders' && <TradeBinders origin={origin} showToast={showToast} />}
+    {view === 'suggestions' && <TradeSuggestions showToast={showToast} onUpdate={onUpdate} />}
     {view === 'history' && <TradeHistory />}
     {view === 'settings' && <TradeSettings origin={origin} user={user} showToast={showToast} />}
   </div>;

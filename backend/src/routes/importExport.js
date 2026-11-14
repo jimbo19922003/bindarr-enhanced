@@ -12,6 +12,8 @@ const pokemonProvider = require('../utils/pokemonProvider');
 const languages = require('../utils/languages');
 const { matcher, normName } = require('../utils/setCatalogueMatch');
 const { importLimiter } = require('../middleware/auth');
+const wishlistReconcile = require('../utils/wishlistReconcile');
+const milestones = require('../utils/milestones');
 
 // Every row can cost a provider lookup and the whole file is written in one
 // transaction, so a file has to be bounded. Bigger collections import in parts.
@@ -305,8 +307,10 @@ router.post('/import', importLimiter, async (req, res) => {
     }
 
     let importedCount = 0;
+    let wishlistFulfilled = 0;
 
     await db.withTransaction(async () => {
+      const importedIds = [];
       for (const { item, cardId } of toImport) {
         // A copy is a row, never a quantity on one row: a stacked row cannot be
         // filed into separate slots or lent to a deck one copy at a time (#64).
@@ -314,7 +318,7 @@ router.post('/import', importLimiter, async (req, res) => {
         // it here, the same way POST /collection does.
         const copies = Math.max(1, parseInt(item.quantity, 10) || 1);
         for (let i = 0; i < copies; i++) {
-          await db.run(
+          const inserted = await db.run(
             `INSERT INTO collection
              (card_id, user_id, quantity, condition, printing, language, purchase_price, game, added_at)
              VALUES (?, ?, 1, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
@@ -328,9 +332,12 @@ router.post('/import', importLimiter, async (req, res) => {
               item.game || 'pokemon'
             ]
           );
+          importedIds.push(inserted.lastID);
           importedCount++;
         }
       }
+      const { fulfilled } = await wishlistReconcile.reconcileAcquired(db, req.user.id, importedIds, { onGrail: milestones.recordGrail });
+      wishlistFulfilled = fulfilled.length;
     });
 
     const unmatched = unmatchedCount ? ` ${unmatchedCount} unmatched ManaBox printings were skipped.` : '';
@@ -339,7 +346,8 @@ router.post('/import', importLimiter, async (req, res) => {
     const skipped = unresolved.length
       ? ` ${unresolved.length} row${unresolved.length === 1 ? '' : 's'} could not be matched to a card and ${unresolved.length === 1 ? 'was' : 'were'} skipped (${examples}${unresolved.length > 5 ? ', …' : ''}). Check their set and card number, then import them again.`
       : '';
-    return res.json({ success: true, count: importedCount, unresolved, message: `Successfully imported ${importedCount} items.${unmatched}${skipped}` });
+    const fulfilledNote = wishlistFulfilled ? ` ${wishlistFulfilled} wishlist entr${wishlistFulfilled === 1 ? 'y was' : 'ies were'} fulfilled.` : '';
+    return res.json({ success: true, count: importedCount, wishlist_fulfilled: wishlistFulfilled, unresolved, message: `Successfully imported ${importedCount} items.${unmatched}${skipped}${fulfilledNote}` });
   } catch (error) {
     console.error('Import failed:', error);
     return res.status(500).json({ error: 'Import failed' });

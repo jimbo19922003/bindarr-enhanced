@@ -20,6 +20,8 @@ const { compartmentLabel, isBinderType, rebalanceCompartmentByScheme, stackKey, 
 const { checkedOutAllocation, resolveCompartmentAndPosition, describePlacement, setStackQuantity } = require('../utils/collectionHelpers');
 const { validateDeckAddition } = require('../utils/deckRules');
 const { splitPrice } = require('../utils/splitPrice');
+const wishlistReconcile = require('../utils/wishlistReconcile');
+const milestones = require('../utils/milestones');
 
 const router = express.Router();
 const setCardCacheJobs = new Map();
@@ -602,6 +604,8 @@ router.get('/collection/sets/:setId/cards', async (req, res) => {
             AND owned_card.game = cc.game AND owned_card.set_id = cc.set_id
             AND trim(owned_card.number) != '' AND trim(cc.number) != ''
             AND lower(ltrim(trim(owned_card.number), '0')) = lower(ltrim(trim(cc.number), '0'))`;
+  // Printings already on the wishlist, so goal-based wishlisting can skip them.
+  const wishedPrintingsSql = listedSql.replace('SELECT 1 FROM', "SELECT group_concat(DISTINCT COALESCE(c.printing, 'Normal')) FROM");
   try {
     const selectCards = async (lang) => db.all(`
       SELECT cc.id, cc.name, cc.printed_name, cc.set_id, cc.set_name, cc.number,
@@ -609,12 +613,13 @@ router.get('/collection/sets/:setId/cards', async (req, res) => {
         cc.price_trend, cc.price_currency, cc.price_normal, cc.price_holofoil,
         cc.price_reverse_holofoil, cc.price_1st_edition,
         EXISTS (${listedSql}) AS owned,
-        EXISTS (${listedSql}) AS wishlisted
+        EXISTS (${listedSql}) AS wishlisted,
+        (${wishedPrintingsSql}) AS wishlisted_printings
       FROM card_cache cc
       WHERE cc.game = ? AND cc.set_id = ?${lang ? ' AND cc.language = ?' : ''}
     `, lang
-      ? [req.user.id, 'collection', req.user.id, 'wishlist', game, req.params.setId, lang]
-      : [req.user.id, 'collection', req.user.id, 'wishlist', game, req.params.setId]);
+      ? [req.user.id, 'collection', req.user.id, 'wishlist', req.user.id, 'wishlist', game, req.params.setId, lang]
+      : [req.user.id, 'collection', req.user.id, 'wishlist', req.user.id, 'wishlist', game, req.params.setId]);
 
     const readCachedCards = async () => {
       if (language) return selectCards(language);
@@ -678,6 +683,7 @@ router.get('/collection', async (req, res) => {
         c.added_at,
         c.is_trade,
         c.favorite,
+        c.is_grail,
         c.list_type,
         c.notes,
         c.grader,
@@ -946,12 +952,18 @@ async function addCardToCollection(user, body, { openingPull = false, scanReques
 
     await recordPrice(cardId, card.price_trend);
 
+    const wishlist = list_type === 'collection'
+      ? await db.withTransaction(() => wishlistReconcile.reconcileAcquired(db, req.user.id, insertedIds, { onGrail: milestones.recordGrail }))
+        .catch(err => { console.warn('Wishlist reconciliation skipped:', err.code || err.message); return { fulfilled: [] }; })
+      : { fulfilled: [] };
+
     return {
       message: 'Card added to collection',
       id: lastInsertedId,
       // All rows created by this request, so a caller that added N copies can
       // undo/manage each one individually rather than only the last insert.
       ids: insertedIds,
+      wishlist_fulfilled: wishlist.fulfilled,
       placement: resolved.compartment_id
         ? await describePlacement(db, lastInsertedId, req.user.id)
         : null,
@@ -1104,10 +1116,12 @@ router.post('/collection/bulk-add', async (req, res) => {
   if (!costCheck.ok) return res.status(costCheck.status).json({error:costCheck.error,code:costCheck.code});
   const added = [];
   const failed = [];
+  let wishlistFulfilled = 0;
   for (const card_id of card_ids) {
     try {
       const result = await addCardToCollection(req.user, { ...shared, card_id });
       added.push({ card_id, id: result.id });
+      wishlistFulfilled += result.wishlist_fulfilled?.length || 0;
     } catch (error) {
       if (!(error instanceof AddCardError)) console.error(error);
       failed.push({ card_id, error: error instanceof AddCardError ? error.message : 'Failed to add card' });
@@ -1119,6 +1133,7 @@ router.post('/collection/bulk-add', async (req, res) => {
       ? `Added ${added.length} of ${card_ids.length} cards; ${failed.length} failed.`
       : `Added ${added.length} card${added.length === 1 ? '' : 's'}${qty > 1 ? ` (x${qty} each)` : ''} to ${shared.list_type === 'wishlist' ? 'wishlist' : 'collection'}.`,
     added: added.length,
+    wishlist_fulfilled: wishlistFulfilled,
     failed
   });
 });
@@ -1311,6 +1326,12 @@ router.put('/collection/:id', async (req, res) => {
     }
 
     const finalPlacement = isMoving && finalCompartmentId ? await describePlacement(db, id, req.user.id) : null;
+    // Marking a grail wish as obtained is acquiring the grail.
+    if (entry.list_type === 'wishlist' && list_type === 'collection' && entry.is_grail) {
+      await db.run('UPDATE collection SET is_grail = 0 WHERE id = ? AND user_id = ?', [id, req.user.id]);
+      await milestones.recordGrail(db, req.user.id, entry, { ...entry, language: language || entry.language })
+        .catch(err => console.warn('Grail milestone skipped:', err.code || err.message));
+    }
     res.json({ message: 'Collection entry updated successfully', placement: finalPlacement, container_full: resolvedFull, rule_rejected: resolvedRejected });
   } catch (error) {
     console.error(error);

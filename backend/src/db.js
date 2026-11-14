@@ -829,6 +829,9 @@ async function initDb() {
   if (!collectionCols.some(c => c.name === 'scan_request_hash')) {
     await run(`ALTER TABLE collection ADD COLUMN scan_request_hash TEXT`);
   }
+  if (!collectionCols.some(c => c.name === 'is_grail')) {
+    await run(`ALTER TABLE collection ADD COLUMN is_grail INTEGER DEFAULT 0`);
+  }
   await run(`CREATE TABLE IF NOT EXISTS scan_add_receipt (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     request_key TEXT NOT NULL,
@@ -1274,6 +1277,9 @@ async function initDb() {
   `);
 
   await require('./utils/tradePortal').prepare({ run, all });
+  await require('./utils/wishlistReconcile').prepare({ run });
+  await require('./utils/milestones').prepare({ run });
+  await require('./utils/copyPhotos').prepare({ run });
 
   // --- PERFORMANCE INDEXES ---
   // `user_id` first, because it is the predicate on essentially every read in the

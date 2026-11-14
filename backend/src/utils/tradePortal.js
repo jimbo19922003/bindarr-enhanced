@@ -5,6 +5,8 @@ const axios = require('axios');
 const { resolveCardPrice, FINISH_COLUMNS } = require('./priceHelpers');
 const { createReportingValuation } = require('./reportingValuation');
 const sealedTrades = require('./tradeSealed');
+const wishlistReconcile = require('./wishlistReconcile');
+const milestones = require('./milestones');
 
 // Card entry IDs remain numbers; sealed listing IDs have a separate, stable namespace.
 const isSealedId = value => typeof value === 'string' && /^sealed:[1-9]\d*$/.test(value)
@@ -187,7 +189,7 @@ async function postDiscord(url, contact, proposal, id, binderName = null) {
   }, { timeout: 8000, maxRedirects: 0 });
 }
 
-function createTradePortal({ db, connect = () => require('./salesRepository').openConnection(db.dbPath), valuationFor = createReportingValuation, notify = postDiscord }) {
+function createTradePortal({ db, connect = () => require('./salesRepository').openConnection(db.dbPath), valuationFor = createReportingValuation, notify = postDiscord, photos = null }) {
   async function settings(userId) {
     await db.run('INSERT OR IGNORE INTO trade_portal(user_id, token) VALUES (?, ?)', [userId, token()]);
     const row = await db.get('SELECT * FROM trade_portal WHERE user_id = ?', [userId]);
@@ -284,8 +286,17 @@ function createTradePortal({ db, connect = () => require('./salesRepository').op
   async function listing(shareToken) {
     const user = await owner(shareToken), valuation = valuationFor(user.currency);
     const available = [], wanted = [];
-    for (const stack of await stacks(await cards(user.user_id, null, db, user.binder_id), valuation)) {
-      (stack.list_type === 'wishlist' ? wanted : available).push(publicStack(stack));
+    const listed = await stacks(await cards(user.user_id, null, db, user.binder_id), valuation);
+    const shared = photos
+      ? await photos.sharedFor(user.user_id, listed.filter(stack => stack.list_type === 'collection' && stack.kind === 'card')
+        .flatMap(stack => stack.copies.map(copy => copy.entry_id)))
+      : new Map();
+    for (const stack of listed) {
+      const card = publicStack(stack);
+      // A stack is identical copies, so the first copy with owner photos stands for all of them.
+      const copyPhotos = stack.list_type === 'collection' && stack.copies.map(copy => shared.get(copy.entry_id)).find(Boolean);
+      if (copyPhotos) card.photos = copyPhotos;
+      (stack.list_type === 'wishlist' ? wanted : available).push(card);
     }
     return { owner: user.username, binder: user.binder_name, currency: user.currency, available, wanted, ...valuation.metadata() };
   }
@@ -713,6 +724,7 @@ function createTradePortal({ db, connect = () => require('./salesRepository').op
         unknown_basis: unknownBasis, realized_gain_cents: gain, remove_from_wishlist: terms.remove_from_wishlist,
       };
       if (!commit) return summary;
+      let wishlistFulfilled = 0;
       if (unknownBasis && !terms.allow_unknown_basis) throw fail(400, 'Acknowledge that cards with unknown cost basis have no realized gain');
       for (const [index, { copy, sale, state, checked }] of sales.entries()) {
         const saved = await saleSteps.write(sql, userId, sale, state, checked, `trade-${draft.id}-${copy.entry_id}`,
@@ -760,15 +772,24 @@ function createTradePortal({ db, connect = () => require('./salesRepository').op
           let left = line.quantity;
           for (const wishlistId of line.wishlist_ids) {
             if (!left) break;
-            const want = await sql.get("SELECT quantity FROM collection WHERE id = ? AND user_id = ? AND list_type = 'wishlist'", [wishlistId, userId]);
+            const want = await sql.get("SELECT * FROM collection WHERE id = ? AND user_id = ? AND list_type = 'wishlist'", [wishlistId, userId]);
             if (!want) continue;
             const take = Math.min(left, want.quantity);
             left -= take;
+            wishlistFulfilled += take;
             if (want.quantity - take > 0) await sql.run('UPDATE collection SET quantity = ? WHERE id = ? AND user_id = ?', [want.quantity - take, wishlistId, userId]);
             else {
               await sql.run("DELETE FROM collection WHERE id = ? AND user_id = ? AND list_type = 'wishlist'", [wishlistId, userId]);
               await sql.run('DELETE FROM trade_binder_item WHERE entry_id = ?', [wishlistId]);
             }
+            if (want.is_grail) await milestones.recordGrail(sql, userId, want, { ...want, card_id: line.card_id, language: line.language });
+          }
+          // Copies the visitor did not offer against a wanted item still satisfy
+          // any other matching wish, the same way every other acquisition does.
+          if (left) {
+            const { fulfilled } = await wishlistReconcile.reconcileAcquired(sql, userId, entryIds.slice(line.quantity - left),
+              { onGrail: milestones.recordGrail });
+            wishlistFulfilled += fulfilled.reduce((sum, item) => sum + item.quantity, 0);
           }
         }
       }
@@ -783,6 +804,7 @@ function createTradePortal({ db, connect = () => require('./salesRepository').op
       [draft.id, userId, terms.date, summary.given_cents, terms.received_cents, terms.cash_in_cents, terms.cash_out_cents,
         gain, JSON.stringify(summary)]);
       await sql.run("UPDATE trade_request SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?", [draft.id, userId]);
+      summary.wishlist_fulfilled = wishlistFulfilled;
       return summary;
     }, { rollback: !commit });
   }
@@ -804,6 +826,13 @@ function createTradePortal({ db, connect = () => require('./salesRepository').op
 
   return {
     settings, update, listing, submit,
+    sharedPhoto: async (shareToken, publicId) => {
+      if (!photos) throw fail(404, 'Photo not found');
+      const user = await owner(shareToken);
+      const listed = await cards(user.user_id, null, db, user.binder_id);
+      const allowed = new Set(listed.filter(row => row.list_type === 'collection' && row.kind !== 'sealed').map(row => row.entry_id));
+      return photos.readShared(user.user_id, publicId, allowed);
+    },
     quote: async (shareToken, body) => proposal(await owner(shareToken), body),
     rotate: async userId => {
       await settings(userId);

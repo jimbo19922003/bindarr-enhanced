@@ -9,6 +9,7 @@ const { cardForPull, applyPullPrice, repairUnpricedPulls } = require('../utils/r
 const { validatePrinting } = require('../utils/cardPrintings');
 const conversion = require('../utils/sealedConversion');
 const { createHash } = require('crypto');
+const wishlistReconcile = require('../utils/wishlistReconcile');
 const router = express.Router();
 const MAX_PULLS = 100;
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -34,6 +35,8 @@ async function presentOwned(userId, id) {
 const cardFor = cardId => cardId ? db.get('SELECT * FROM card_cache WHERE id = ?', [cardId]) : null;
 async function forgetFiled(userId, ids) {
   if (!ids?.length) return;
+  // A pulled card may have fulfilled a wishlist entry; un-filing it wants that card again.
+  await wishlistReconcile.restoreForCopies(db, userId, ids);
   await db.run(`DELETE FROM collection WHERE user_id = ? AND id IN (${ids.map(() => '?').join(',')})`, [userId, ...ids]);
 }
 async function filePull(user, pull, currency, verifyPrinting) {

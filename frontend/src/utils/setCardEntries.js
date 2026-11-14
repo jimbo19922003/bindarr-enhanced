@@ -70,7 +70,7 @@ export function inspectorCardForSetCard(card, collection) {
 export const PRINTING_RANK = { Normal: 0, Promo: 0, 'Reverse Holofoil': 1, Holofoil: 2, '1st Edition': 3 };
 const printingRank = printing => PRINTING_RANK[printing || 'Normal'] ?? 0;
 
-function verifiedPrintings(card) {
+export function verifiedPrintings(card) {
   let available = card?.available_printings;
   if (typeof available === 'string') {
     try { available = JSON.parse(available); } catch { return null; }

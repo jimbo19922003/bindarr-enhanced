@@ -408,6 +408,24 @@ test('trade completion requires acknowledging unknown basis and validates cash-o
   assert.equal((await db.get('SELECT quantity FROM collection WHERE id = 20')).quantity, 3);
 });
 
+test('trade completion also fulfils matching wishes the visitor did not offer against', async t => {
+  const { db, service, settings, body } = await completionFixture(t);
+  await db.exec('ALTER TABLE collection ADD COLUMN is_grail INTEGER DEFAULT 0; ALTER TABLE card_cache ADD COLUMN set_id TEXT');
+  await require('../src/utils/wishlistReconcile').prepare(db);
+  await require('../src/utils/milestones').prepare(db);
+  const saved = await service.submit(settings.token, {...body, offered: [{entry_id: 20, quantity: 2}], request_key: 'request-key-reconcile1'});
+  // The owner reshuffles their wanted list after the proposal arrives: the offered
+  // entry shrinks and a separate grail wish for the same card is added.
+  await db.run('UPDATE collection SET quantity = 1 WHERE id = 20');
+  await db.run(`INSERT INTO collection(id,user_id,card_id,quantity,condition,printing,language,grader,list_type,is_trade,is_grail)
+    VALUES (22,1,'b',1,'Lightly Played','Normal','English','Raw','wishlist',0,1)`);
+  const done = await service.complete(1, saved.id, { given: [10], received: [{ index: 0, quantity: 2, unit_cents: 1600 }],
+    cash_out_cents: 1200, completed_on: '2026-03-03' });
+  assert.equal(done.wishlist_fulfilled, 2);
+  assert.equal((await db.get("SELECT COUNT(*) AS n FROM collection WHERE list_type = 'wishlist' AND card_id = 'b'")).n, 0);
+  assert.equal((await db.get("SELECT COUNT(*) AS n FROM collection_milestone WHERE kind = 'grail' AND card_id = 'b'")).n, 1);
+});
+
 async function sealedFixture(t) {
   const f = await completionFixture(t);
   const listings = require('../src/utils/tradeSealed');

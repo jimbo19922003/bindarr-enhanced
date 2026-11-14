@@ -22,6 +22,11 @@ function createTradeRouters(service) {
     }
   };
   publicRouter.get('/:token', handle(async (req, res) => res.json(await service.listing(req.params.token))));
+  publicRouter.get('/:token/photos/:photoId', handle(async (req, res) => {
+    const data = await service.sharedPhoto(req.params.token, req.params.photoId);
+    res.set({ 'Content-Type': 'image/webp', 'X-Content-Type-Options': 'nosniff' });
+    res.send(data);
+  }));
   publicRouter.post('/:token/quote', limit(30, 60000), handle(async (req, res) => res.json(await service.quote(req.params.token, req.body || {}))));
   const portalSubmissions = rateLimit({ windowMs: 3600000, max: 50, standardHeaders: true, legacyHeaders: false,
     keyGenerator: req => req.params.token,

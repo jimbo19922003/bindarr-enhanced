@@ -155,6 +155,17 @@ Alternatively, edit an owned copy and check **Listed on trade pages**, or
 select specific copies and use **Mark Trade**. **For Trade Only** filters your
 collection to those copies. Put wanted cards in **Collection → Wishlist**.
 
+**Trades → Suggestions** lists identical spare copies (same card, printing,
+language and grade) beyond the best-condition copy you keep. Favourites, copies
+already listed and copies your decks need are never suggested. Untick any you
+want to keep, then mark the rest for trade; nothing changes until you apply.
+
+In an owned card's modal, **Your photos of this copy** stores private front and
+back photos of that physical copy. Photos are re-encoded with their metadata
+(including location) removed and kept beside the database in `card-photos/`.
+Tick **Show on my trade pages** to let trade-page visitors open them; they are
+only shown while the copy is listed for trade.
+
 For sealed products, expand a product under **Sealed** and use **Mark for trade**
 on its purchase lot. The listing follows that lot's remaining stock; opening,
 selling or trading units reduces availability automatically. Lots stay separate
@@ -524,7 +535,7 @@ a saved key is used instead of `POKEWALLET_API_KEY`.
 
 ## Set completion
 
-Dashboard **Cards → Set Progress** and **Collection → Sets** default to base-set completion: only unique
+Dashboard **Cards → Set Progress** defaults to base-set completion: only unique
 collector numbers from 1 through the printed set total count for Pokémon and
 Lorcana. Enable **Include secret/special rares (full set)** to include the rest
 against the catalogue's full count. Duplicate copies, languages, and finishes
@@ -533,13 +544,11 @@ from cached provider set metadata or an active imported Pokémon catalogue, not
 from the number of cards you happen to own or have cached. An unavailable total
 is shown explicitly rather than guessed. Magic retains its existing unique
 collector-number counting because its collector numbers need not be contiguous.
-In **Collection → Sets**, base mode also hides cards outside the base-set range;
-full mode shows them again. **Add missing to wishlist** uses the visible checklist.
-If the base total is unavailable, all cards remain visible with an explanatory
-message. Custom-set checklists and their completion rules are unchanged.
+**Collection → Sets** always shows every card in a standard set; progress follows
+the set's completion goal (see below). Custom-set checklists and their completion
+rules are unchanged.
 **Show → Owned only** and **Unowned only** narrow the grid to cards you own or
-do not own yet; progress and
-**Add missing to wishlist** still use the full checklist. For standard sets,
+do not own yet; progress and wishlisting still use the full checklist. For standard sets,
 **Max quality** shows how many owned cards are already held in their best
 available printing (Normal < Reverse Holo < Holo < 1st Edition; foil beats
 nonfoil for Magic and Lorcana). Owned cards with a better printing get an
@@ -547,6 +556,53 @@ upgrade badge, and **Show → Upgrade available** lists only those. Cards whose
 available printings are unknown are not counted.
 The set picker lists **Owned** sets first — your custom sets, then standard
 sets you hold at least one card from — followed by **Unowned** sets.
+
+### Completion levels, goals and milestones
+
+For a standard set, **Collection → Sets** shows five nested completion levels
+for the selected language (each language is tracked separately):
+
+| Level | Needs |
+| --- | --- |
+| Base set | every base card, any printing |
+| Base set+ | every base card in its best printing |
+| Base set complete | every base card in every printing |
+| Master set | every base card in any printing, plus every secret/extra card |
+| Complete set | every card in every printing |
+
+Only printings the provider lists count toward the printing-based levels; a card
+with no known printings counts in any printing and is flagged. Levels that need
+the full checklist stay incomplete while the provider has not listed every card.
+Pick a **Completion goal** per set to show that level's progress in the overview
+(Base set is shown until you pick one). **Wishlist N missing for <goal>** adds
+the cards, and for printing-based levels the specific printings, that the goal
+still needs and that are not already on your wishlist.
+When the provider lists only one printing for every card in a set, the
+printing-based levels have the same totals
+as Base set and Master set; the level list says so.
+Reaching any level records a milestone and shows a celebration with a
+**Share image** button. The image shows only the set, level and count, not the
+rest of your collection. The first time a set is viewed, levels already reached
+are recorded quietly, so existing completions do not celebrate. On a wishlist
+card, **Mark as grail** celebrates when that card is acquired.
+
+### Shopping list
+
+**Shopping list** in the completion panel lists the missing cards for a level,
+with prices, links and a total. TCGplayer has no public cart API, so **Copy Mass
+Entry list** copies `qty Name [SET]` lines to paste into **Open TCGplayer Mass
+Entry**. Check printings there before buying. You can also download a CSV or add
+every listed card to your wishlist.
+
+### Automatic wishlist cleanup
+
+Adding a card to your collection (manually, by scan, import, bulk add or
+opening sealed product) removes a matching wishlist entry: same card, language
+and printing, in a condition at least as good as the one wanted. A toast reports
+how many wishes were fulfilled. Undoing a sealed opening restores the wishes it
+fulfilled. Completing a trade does the same when **Remove received items from my
+wanted list** is checked (the default): it consumes the wishes the visitor offered
+against first, then any other matching wish.
 
 ## Sealed inventory
 

@@ -8,7 +8,7 @@ import './TradePortal.css';
 const MAX_STACKS = 50;
 const MAX_CASH = 100000;
 
-function TradeTile({ card, quantity, onChange, currency, disabled, full }) {
+function TradeTile({ card, quantity, onChange, currency, disabled, full, photoBase }) {
   const { t } = useT();
   const name = card.printed_name || card.name;
   const select = () => onChange(card.entry_id, quantity ? 0 : 1);
@@ -26,6 +26,9 @@ function TradeTile({ card, quantity, onChange, currency, disabled, full }) {
         {card.price_varies && <span className="trade-muted">{t('trade.priceVaries')}</span>}
       </span>
     </button>
+    {photoBase && card.photos?.length > 0 && <p className="trade-muted trade-photos">{t('photos.ownerPhotos')}{' '}
+      {card.photos.map(photo => <a key={photo.id} href={`${photoBase}/${encodeURIComponent(photo.id)}`} target="_blank" rel="noopener noreferrer">
+        {t(`photos.${photo.side}`)}</a>).reduce((list, link) => (list.length ? [...list, ' · ', link] : [link]), [])}</p>}
     {quantity > 0 ? <div className="trade-stepper" role="group" aria-label={t('trade.quantityFor', { name })}>
       <button type="button" className="btn btn-secondary" disabled={disabled}
         aria-label={t('trade.decrease', { name })} onClick={() => onChange(card.entry_id, quantity - 1)}>−</button>
@@ -36,7 +39,7 @@ function TradeTile({ card, quantity, onChange, currency, disabled, full }) {
   </article>;
 }
 
-function CardPicker({ title, cards, selected, onChange, currency, disabled, sort, game, kind, children }) {
+function CardPicker({ title, cards, selected, onChange, currency, disabled, sort, game, kind, photoBase, children }) {
   const { t } = useT();
   const [search, setSearch] = useState('');
   const shown = filterTradeCards(cards, { search, game, sort, facets: { kind } });
@@ -52,7 +55,7 @@ function CardPicker({ title, cards, selected, onChange, currency, disabled, sort
     {!shown.length && <p>{t('trade.noCards')}</p>}
     <div className="trade-card-list">
       {shown.map(card => <TradeTile key={card.entry_id} card={card} quantity={selected[card.entry_id] || 0}
-        onChange={onChange} currency={currency} disabled={disabled} full={full} />)}
+        onChange={onChange} currency={currency} disabled={disabled} full={full} photoBase={photoBase} />)}
     </div>
   </section>;
 }
@@ -171,7 +174,8 @@ export default function TradePortal({ tradeToken }) {
       </section>
       <div className="trade-columns">
         <CardPicker title={t('trade.available')} cards={page.available} selected={requested}
-          onChange={change(setRequested)} currency={page.currency} disabled={busy} sort={sort} game={game} kind={kind} />
+          onChange={change(setRequested)} currency={page.currency} disabled={busy} sort={sort} game={game} kind={kind}
+          photoBase={`/api/trade-public/${encodeURIComponent(tradeToken)}/photos`} />
         <CardPicker title={t('trade.wanted')} cards={page.wanted} selected={offered}
           onChange={change(setOffered)} currency={page.currency} disabled={busy} sort={sort} game={game} kind={kind}>
           <div className="trade-cash">

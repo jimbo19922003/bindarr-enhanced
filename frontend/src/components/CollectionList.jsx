@@ -7,7 +7,8 @@ import { getPrintingBadgeLabel, getPrintingBadgeStyle, getFoilOverlayClass } fro
 import { getCardRarityBorder, getRarityBadgeLabel, getRarityBadgeStyle } from '../utils/cardRarity';
 import { sortCardsByOrder } from '../utils/cardSort';
 import { sortCardsBySetNumber } from '../utils/setCardOrder';
-import { inspectorCardForSetCard, printingUpgrade, setPrintingQuality, standardSetCompletion, standardSetCards } from '../utils/setCardEntries';
+import SetCompletionPanel from './SetCompletionPanel';
+import { inspectorCardForSetCard, printingUpgrade, setPrintingQuality } from '../utils/setCardEntries';
 import { useMultiSelect } from '../utils/useMultiSelect';
 import { defaultGameFilter, gameOptions, GAMES, isGameEnabled, showGamePicker } from '../utils/games';
 import { langCode } from '../utils/languages';
@@ -77,7 +78,6 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
   const [selectedSetKey, setSelectedSetKey] = useState('');
   const [setViewGame, setSetViewGame] = useState('pokemon');
   const [setViewLanguage, setSetViewLanguage] = useState('English');
-  const [fullSetCompletion, setFullSetCompletion] = useState(false);
   const [setCardFilter, setSetCardFilter] = useState('all');
   const [setCards, setSetCards] = useState([]);
   const [setCardsLoading, setSetCardsLoading] = useState(false);
@@ -162,7 +162,6 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
     if (!collectionSetNavigation) return;
     setSetViewGame(collectionSetNavigation.game || 'pokemon');
     setSetViewLanguage('English');
-    setFullSetCompletion(Boolean(collectionSetNavigation.fullSetCompletion));
     setSelectedSetKey(`${collectionSetNavigation.game || 'pokemon'}:${collectionSetNavigation.setId}`);
     setSubTab('sets');
     onSetNavigationHandled?.();
@@ -576,10 +575,11 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [displayCards, fxRevision]
   );
-  // Custom sets come back ordered (and split per printing) by the server.
+  // Custom sets come back ordered (and split per printing) by the server. Standard
+  // sets always show every card; the completion goal decides what counts.
   const orderedSetCards = useMemo(
-    () => (selectedCustomId ? customSetData?.cards || [] : sortCardsBySetNumber(standardSetCards(setCards, selectedSet, fullSetCompletion))),
-    [selectedCustomId, customSetData, setCards, selectedSet, fullSetCompletion]
+    () => (selectedCustomId ? customSetData?.cards || [] : sortCardsBySetNumber(setCards)),
+    [selectedCustomId, customSetData, setCards]
   );
   const hasSetSelection = Boolean(selectedSet || selectedCustomSet);
   const setPickerGroups = useMemo(() => {
@@ -617,7 +617,6 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
   const setProgressPercent = orderedSetCards.length
     ? Math.round(ownedSetCardCount / orderedSetCards.length * 100)
     : 0;
-  const standardCompletion = standardSetCompletion(selectedSet, collection, fullSetCompletion, setCardsError ? [] : setCards);
 
   return (
     <div>
@@ -754,7 +753,7 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
               <button type="button" className="btn btn-secondary" onClick={() => setEditingCustomSet(null)}>
                 <Plus size={14} /> {t('customSet.new')}
               </button>
-              {hasSetSelection && !setCardsLoading && wishableSetCardCount > 0 && (
+              {selectedCustomSet && !setCardsLoading && wishableSetCardCount > 0 && (
                 <button type="button" className="btn btn-secondary" onClick={addMissingToWishlist} disabled={Boolean(wishlistProgress)}>
                   <Heart size={14} />
                   {wishlistProgress
@@ -763,29 +762,23 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
                 </button>
               )}
             </div>
-            {selectedSet && (
-              <>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.85rem', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                  <input type="checkbox" checked={fullSetCompletion} onChange={event => setFullSetCompletion(event.target.checked)} />
-                  {t('dash.fullSetCompletion')}
-                </label>
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.5rem' }}>{t(fullSetCompletion ? 'dash.fullSetCompletionHint' : 'dash.baseSetCompletionHint')}</p>
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.5rem' }}>{t(fullSetCompletion || selectedSet.game === 'mtg' ? 'collection.fullSetCardsHint' : standardCompletion ? 'collection.baseSetCardsHint' : 'collection.unfilteredSetCardsHint')}</p>
-              </>
-            )}
-            {hasSetSelection && !setCardsLoading && !setCardsError && orderedSetCards.length > 0 && (
+            {selectedCustomSet && !setCardsLoading && !setCardsError && orderedSetCards.length > 0 && (
               <p style={{ margin: '0.85rem 0 0', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                {selectedCustomSet ? t(selectedCustomSet.completion_mode === 'printing' ? 'customSet.printingProgressSummary' : 'collection.setProgressSummary', {
+                {t(selectedCustomSet.completion_mode === 'printing' ? 'customSet.printingProgressSummary' : 'collection.setProgressSummary', {
                   owned: ownedSetCardCount,
                   total: orderedSetCards.length,
                   percent: setProgressPercent,
-                }) : standardCompletion ? t('collection.setProgressSummary', standardCompletion) : t('dash.setCompletionUnavailable')}
+                })}
               </p>
             )}
             {hasSetSelection && !setCardsLoading && !setCardsError && printingQuality && (
               <p style={{ margin: '0.35rem 0 0', color: 'var(--text-secondary)', fontSize: '0.85rem' }} title={t('collection.maxQualityHint')}>
                 {t('collection.maxQualitySummary', printingQuality)}
               </p>
+            )}
+            {selectedSet && !selectedCustomId && !setCardsLoading && !setCardsError && setCards.length > 0 && (
+              <SetCompletionPanel set={selectedSet} cards={setCards} collection={collection} language={setViewLanguage}
+                showToast={showToast} onAddToWishlist={addToWishlist} wishlistProgress={wishlistProgress} />
             )}
             {hasSetSelection && (
               <div style={{ marginTop: '0.85rem' }}>
