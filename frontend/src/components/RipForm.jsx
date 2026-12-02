@@ -38,6 +38,7 @@ export default function RipForm({ product, lot, existingOpening, convertToPacks 
   const [packGroups, setPackGroups] = useState(() => [{ key: ++nextLine, name: t('sealed.defaultPackName', { name: product.set_name || product.name }), set_name: product.set_name || '', set_id: product.set_id || '', quantity: '1', market_value: '', ...CATALOG_LINK }]);
   const [promosComplete, setPromosComplete] = useState(true);
   const [sets, setSets] = useState([]), [setId, setSetId] = useState(''), [resolved, setResolved] = useState(null), [setError, setSetError] = useState(false);
+  const [defaultSetError, setDefaultSetError] = useState('');
   const [query, setQuery] = useState(''), [pulls, setPulls] = useState(() => (existingOpening?.pulls || []).map(initialPull));
   const [removed, setRemoved] = useState([]), [matches, setMatches] = useState([]), [looking, setLooking] = useState(false);
   const [owned, setOwned] = useState({}), [ownedPrintings, setOwnedPrintings] = useState({}), [ownershipPending, setOwnershipPending] = useState(0), [ownershipError, setOwnershipError] = useState(false);
@@ -71,11 +72,17 @@ export default function RipForm({ product, lot, existingOpening, convertToPacks 
     const params = new URLSearchParams({ code: product.set_id || '', name: product.set_name || '', lang: language });
     fetch(`/api/sets?game=pokemon&lang=${encodeURIComponent(language)}`).then(async response => { if (!response.ok) throw new Error('sets'); return response.json(); })
       .then(data => { if (!cancelled) { setSets(Array.isArray(data) ? data.filter(row => row.id) : []); setSetError(false); } }).catch(() => { if (!cancelled) setSetError(true); });
-    fetch(`/api/sealed/card-set?${params}`).then(async response => { if (!response.ok) throw new Error('default set'); return response.json(); }).then(data => {
-      if (cancelled || !data.set_id) return; setResolved({ id: data.set_id, name: data.set_name || product.set_name || data.set_id }); if (!chosen.current && !convertToPacks) setSetId(data.set_id);
-    }).catch(() => {});
+    fetch(`/api/sealed/card-set?${params}`).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || t('sealed.defaultSetUnavailable'));
+      return data;
+    }).then(data => {
+      if (cancelled) return;
+      setDefaultSetError('');
+      if (!data.set_id) return; setResolved({ id: data.set_id, name: data.set_name || product.set_name || data.set_id }); if (!chosen.current && !convertToPacks) setSetId(data.set_id);
+    }).catch(error => { if (!cancelled) setDefaultSetError(error.message); });
     return () => { cancelled = true; };
-  }, [product.set_id, product.set_name, language, convertToPacks]);
+  }, [product.set_id, product.set_name, language, convertToPacks, t]);
   const options = sets.slice(); if (resolved && !options.some(row => row.id === resolved.id)) options.push(resolved);
   // A converted product's promos come from a promo set, not the product's own set.
   const promoDefault = convertToPacks ? defaultPromoSet(sets, resolved?.id || product.set_id)?.id || '' : '';
@@ -167,6 +174,7 @@ export default function RipForm({ product, lot, existingOpening, convertToPacks 
     </select>
     <small>{convertToPacks ? t('sealed.promoCardSetHelp', { set: product.set_name || 'Unspecified' }) : `Sealed product set: ${product.set_name || 'Unspecified'}. Changing the search set keeps the existing pulls.`}</small>
     {setError && <p role="status">Could not load the set list. Use all-set name search or a set ID override.</p>}
+    {defaultSetError && <p role="status">{defaultSetError}</p>}
     <details><summary>Set ID override</summary><input className="input-control" aria-label="Card search set ID override" value={setId} onChange={e => changeSet(e.target.value)} /></details>
   </>;
   return <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', width: '100%' }}>

@@ -14,6 +14,7 @@ const gradedPrices = require('../gradedPrices');
 const cardApi = require('../utils/cardApi');
 const { searchLimiter } = require('../middleware/auth');
 const { pokemonApiFor, searchApiFor } = require('../utils/searchApi');
+const { isPokemonLocalModeEnabled } = require('../utils/pokemonLocalMode');
 const { resolveCardPrice, parseCardRow, recordPrice } = require('../utils/priceHelpers');
 const { parseSetList } = require('../utils/setQuery');
 const { compartmentLabel, isBinderType, rebalanceCompartmentByScheme, stackKey, STACK_KEY_SQL } = require('../utils/compartmentSort');
@@ -861,7 +862,9 @@ async function addCardToCollection(user, body, { openingPull = false, scanReques
     // A localized row can be short an English name (TCGdex publishes only one name
     // per language). Learn it here so the collection stays searchable in English
     // while displaying the name the card is actually printed with.
-    card = await tcgdexApi.learnEnglishName(card);
+    if (cardApi.gameOf(card.id, card.game) !== 'pokemon' || !(await isPokemonLocalModeEnabled())) {
+      card = await tcgdexApi.learnEnglishName(card);
+    }
 
     // Price supported English TCGdex identities before filing the copy. Bounded:
     // a rip files every pull through here in sequence, and a slow provider must

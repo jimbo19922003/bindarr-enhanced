@@ -4,6 +4,7 @@ import { GAMES, enabledGames, setGameEnabled, gameOptions, defaultGame } from '.
 import { CURRENCIES, getCurrency, setCurrency } from '../utils/formatPrice';
 import { LOCALES, localeName, useT } from '../utils/i18n';
 import { REPO_URL } from '../utils/repo';
+import RareCandyImport from './RareCandyImport';
 
 // One secret: what it is called, what it buys you, and where to get one. Three of
 // these replaced three near-identical panels, so a fourth provider is a few lines
@@ -830,6 +831,7 @@ function Settings({ user, onUpdateUser, showToast }) {
               />
             </label>
           </div>
+          <RareCandyImport showToast={showToast} />
         </div>
 
         {/* Preferences Panel */}

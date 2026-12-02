@@ -138,6 +138,33 @@ async function main() {
     assert.strictEqual(giftCopy.purchase_price, 0);
     assert.strictEqual(giftCopy.zero_cost_confirmed, 1);
     assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM card_acquisition_lot WHERE collection_id = ?', [gift.body.id])).n, 1);
+
+    const { createPokemonLocalCatalog } = require('../src/utils/pokemonLocalCatalog');
+    const { openConnection } = require('../src/utils/salesRepository');
+    const catalog = createPokemonLocalCatalog({ connect: () => openConnection(process.env.DB_PATH) });
+    await catalog.importSnapshot({ language: 'en', commit: 'b'.repeat(40),
+      sets: [{ id: 'local30', name: '30th Celebration', serie: { id: 'test', name: 'Test' } }],
+      cards: [{ id: 'local30-001', localId: '001', name: 'Test Card', category: 'Pokemon', set: { id: 'local30' } }] });
+    await db.run('UPDATE app_settings SET pokemon_local_catalog_enabled = 1 WHERE id = 1');
+    let remoteCalls = 0;
+    require('../src/tcgdexApi').client.defaults.adapter = async () => { remoteCalls++; throw new Error('certificate has expired'); };
+    const localSet = await send('GET', '/api/sealed/card-set?code=30C&name=30th%20Celebration&lang=en');
+    assert.strictEqual(localSet.status, 200);
+    assert.strictEqual(localSet.body.set_id, 'local30');
+    const missingSet = await send('GET', '/api/sealed/card-set?name=30th%20Celebration&lang=ja');
+    assert.strictEqual(missingSet.status, 503);
+    assert.strictEqual(missingSet.body.code, 'LOCAL_CATALOG_SYNC_REQUIRED');
+    await catalog.importSnapshot({ language: 'ja', commit: 'c'.repeat(40),
+      sets: [{ id: 'jaonly', name: 'Japanese Test', serie: { id: 'test', name: 'Test' } }],
+      cards: [{ id: 'jaonly-001', localId: '001', name: 'Japanese Card', category: 'Pokemon', set: { id: 'jaonly' } }] });
+    const jaProduct = await send('POST', '/api/sealed/products', { name: 'Japanese box', product_type: 'etb', set_name: 'Japanese Test', language: 'Japanese', lot: { quantity: 1, total_cost: '5.00', currency: 'USD' } });
+    assert.strictEqual(jaProduct.status, 201, JSON.stringify(jaProduct.body));
+    const jaOpening = await send('POST', `/api/sealed/lots/${jaProduct.body.product.lots[0].id}/openings`, {
+      pulls: [{ card_id: 'tcgdex-ja-jaonly-001', quantity: 1 }],
+    });
+    assert.strictEqual(jaOpening.status, 201, JSON.stringify(jaOpening.body));
+    assert.strictEqual(jaOpening.body.opening.pulls[0].card_id, 'tcgdex-ja-jaonly-001');
+    assert.strictEqual(remoteCalls, 0);
   } finally { await new Promise(resolve => server.close(resolve)); }
   console.log('sealedOpening.test.js: all assertions passed');
 }

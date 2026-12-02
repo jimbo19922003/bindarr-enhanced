@@ -4,6 +4,7 @@ const db = require('../db');
 const accounting = require('../utils/openingAccounting');
 const openings = require('../utils/sealedOpening');
 const pokemonProvider = require('../utils/pokemonProvider');
+const { pokemonApiFor } = require('../utils/searchApi');
 const collection = require('./collection');
 const { cardForPull, applyPullPrice, repairUnpricedPulls } = require('../utils/ripValuation');
 const { validatePrinting } = require('../utils/cardPrintings');
@@ -75,19 +76,24 @@ async function insertPull(userId, openingId, pull) {
   await db.run(`INSERT INTO sealed_pull (user_id, opening_id, card_id, collection_id, name, set_name, number, image_url, quantity, current_unit_cents, current_line_cents, opened_unit_cents, opened_line_cents, filed_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [userId, openingId, pull.cardId || null, pull.collectionId, pull.name, pull.setName, pull.number, pull.imageUrl, pull.quantity, pull.currentUnit, pull.currentLine, pull.openedUnit, pull.openedLine, filed.join(',')]);
 }
 async function catalogSets(lang) {
+  const api = await pokemonApiFor(lang);
+  if (api.localOnly) return { sets: await api.listSets(lang), localOnly: true };
   const provider = await pokemonProvider.providerFor(lang);
   if (provider !== pokemonProvider.POKEMONTCG) {
-    try { const api = await pokemonProvider.apiFor(lang); if (typeof api.listSets === 'function') { const sets = await api.listSets(lang); if (sets?.length) return sets; } } catch (error) { console.error('Card set list unavailable for an opening', error.message); }
+    try { if (typeof api.listSets === 'function') { const sets = await api.listSets(lang); if (sets?.length) return { sets, localOnly: false }; } } catch (error) { console.error('Card set list unavailable for an opening', error.message); }
   }
-  try { return await db.all("SELECT id, name FROM sets WHERE game = 'pokemon'"); } catch { return []; }
+  return { sets: await db.all("SELECT id, name FROM sets WHERE game = 'pokemon'"), localOnly: false };
 }
 router.get('/sealed/card-set', async (req, res) => {
   try {
     const code = String(req.query.code || '').slice(0, 40), name = String(req.query.name || '').slice(0, 120);
-    const sets = await catalogSets(String(req.query.lang || 'en').slice(0, 12));
-    const cached = name ? await db.all("SELECT DISTINCT set_id, set_name FROM card_cache WHERE game = 'pokemon' AND set_name = ? COLLATE NOCASE", [name]) : [];
+    const { sets, localOnly } = await catalogSets(String(req.query.lang || 'en').slice(0, 12));
+    const cached = !localOnly && name ? await db.all("SELECT DISTINCT set_id, set_name FROM card_cache WHERE game = 'pokemon' AND set_name = ? COLLATE NOCASE", [name]) : [];
     res.json(openings.pickCatalogSet({ code, name, cached, sets }));
-  } catch (error) { respondError(res, error, 'Could not find the card set.'); }
+  } catch (error) {
+    if (error.code === 'LOCAL_CATALOG_SYNC_REQUIRED') return res.status(503).json({ error: 'Synchronize the local Pokémon catalog for this language before searching.', code: error.code });
+    respondError(res, error, 'Could not find the card set.');
+  }
 });
 router.get('/sealed/cards', async (req, res) => {
   try {

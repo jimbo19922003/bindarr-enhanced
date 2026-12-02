@@ -8,18 +8,30 @@ const { generateExportCSV } = require('../utils/csvExporters');
 const { resolveCardPrice } = require('../utils/priceHelpers');
 const { isBinderType } = require('../utils/compartmentSort');
 const cardApi = require('../utils/cardApi');
-const pokemonProvider = require('../utils/pokemonProvider');
+const { pokemonApiFor } = require('../utils/searchApi');
 const languages = require('../utils/languages');
 const { matcher, normName } = require('../utils/setCatalogueMatch');
 const { importLimiter } = require('../middleware/auth');
 const wishlistReconcile = require('../utils/wishlistReconcile');
 const milestones = require('../utils/milestones');
+const rareCandy = require('../utils/rareCandy');
 
 // Every row can cost a provider lookup and the whole file is written in one
 // transaction, so a file has to be bounded. Bigger collections import in parts.
 const MAX_IMPORT_ROWS = 5000;
 const tooManyRows = (res, count) => res.status(413).json({
   error: `Too many rows (${count}). Import at most ${MAX_IMPORT_ROWS} at a time.`
+});
+
+router.post('/import/rarecandy/preview', importLimiter, async (req, res) => {
+  try {
+    return res.json(await rareCandy.loadProfile(req.body?.url));
+  } catch (error) {
+    if (error instanceof TypeError) return res.status(400).json({ error: error.message });
+    console.error('Rare Candy profile import failed:', error.message);
+    return res.status(502).json({ error: error.message.startsWith('Rare Candy') || error.message.startsWith('The Rare Candy') || error.message.startsWith('This profile')
+      ? error.message : 'Could not load the Rare Candy profile.' });
+  }
 });
 
 // Turn an imported row into a card that is really in card_cache, or null.
@@ -49,31 +61,42 @@ async function resolveImportedCard(item, user, setsFor) {
 
   if (game === 'lorcana') {
     const { cards } = await lorcastApi.searchCards({ set, number, limit: 250 });
-    return pick(cards, item.name);
+    return pick(cards, item.name, item.strict_name);
   }
 
   const lang = languages.toCode(item.language || 'English');
-  const api = await pokemonProvider.apiFor(lang);
+  let api;
+  try { api = await pokemonApiFor(lang); }
+  catch (error) {
+    console.error('Pokémon catalog mode lookup failed:', error.message);
+    throw Object.assign(new Error('The Pokémon catalog mode is unavailable.'), { code: 'LOCAL_CATALOG_UNAVAILABLE' });
+  }
   // The file's set column, as the provider that will be asked numbers it: a
   // pokemontcg.io export says sv1 where TCGdex says sv01, and many apps write the
   // set NAME there instead of any code.
-  const setRow = (await setsFor(api, lang))(set, item.set_name || set);
-  if (!setRow) return null;
-  const { cards } = await api.searchCards({ set: setRow.id, number, lang, apiKey: user.tcg_api_key, limit: 250 });
-  return pick(cards, item.name);
+  try {
+    const setRow = (await setsFor(api, lang))(set, item.set_name || set);
+    if (!setRow) return null;
+    const { cards } = await api.searchCards({ set: setRow.id, number, lang, apiKey: user.tcg_api_key, limit: 250 });
+    return pick(cards, item.name, item.strict_name);
+  } catch (error) {
+    if (!api.localOnly || error.code === 'LOCAL_CATALOG_SYNC_REQUIRED') throw error;
+    console.error('Local Pokémon catalog import lookup failed:', error.message);
+    throw Object.assign(new Error('The local Pokémon catalog is unavailable.'), { code: 'LOCAL_CATALOG_UNAVAILABLE' });
+  }
 }
 
 // The one card a set+number search means: the only result, or the only one with
 // the row's name. Anything else is ambiguous and is not guessed at.
-function pick(cards = [], name) {
+function pick(cards = [], name, strictName = false) {
   const named = cards.filter(c => normName(c.name) === normName(name));
-  const card = named.length === 1 ? named[0] : (cards.length === 1 ? cards[0] : null);
+  const card = named.length === 1 ? named[0] : (!strictName && cards.length === 1 ? cards[0] : null);
   return card ? card.id : null;
 }
 
 // Rows that name the same printing are resolved once.
 const importKey = (item) => JSON.stringify([item.card_id || item.id, item.game, item.set_code || item.set_id,
-  item.set_name, item.collector_number || item.number, item.language, item.name]);
+  item.set_name, item.collector_number || item.number, item.language, item.name, item.strict_name]);
 
 // Export endpoint
 router.get('/export', async (req, res) => {
@@ -248,8 +271,10 @@ router.post('/import', importLimiter, async (req, res) => {
       if (!setMatchers.has(lang)) {
         // The provider's own set list, so the id handed back is one its search
         // understands. pokemontcg.io has no listing; it fills `sets` instead.
-        const sets = await api.listSets(lang)
-          .catch(() => db.all(`SELECT id, name FROM sets WHERE game = 'pokemon'`));
+        const sets = await api.listSets(lang).catch(error => {
+          if (api.localOnly) throw error;
+          return db.all(`SELECT id, name FROM sets WHERE game = 'pokemon'`);
+        });
         setMatchers.set(lang, matcher(sets));
       }
       return setMatchers.get(lang);
@@ -285,6 +310,7 @@ router.post('/import', importLimiter, async (req, res) => {
       const key = importKey(item);
       if (!resolved.has(key)) {
         resolved.set(key, await resolveImportedCard(item, req.user, setsFor).catch((e) => {
+          if (e.code === 'LOCAL_CATALOG_SYNC_REQUIRED' || e.code === 'LOCAL_CATALOG_UNAVAILABLE') throw e;
           console.warn(`Import: could not resolve ${item.name || item.card_id}: ${e.message}`);
           return null;
         }));
@@ -328,7 +354,7 @@ router.post('/import', importLimiter, async (req, res) => {
               item.condition || 'Near Mint',
               item.printing || 'Normal',
               item.language || 'English',
-              item.purchase_price || 0,
+              item.purchase_price === null ? null : (item.purchase_price || 0),
               item.game || 'pokemon'
             ]
           );
@@ -350,6 +376,8 @@ router.post('/import', importLimiter, async (req, res) => {
     return res.json({ success: true, count: importedCount, wishlist_fulfilled: wishlistFulfilled, unresolved, message: `Successfully imported ${importedCount} items.${unmatched}${skipped}${fulfilledNote}` });
   } catch (error) {
     console.error('Import failed:', error);
+    if (error.code === 'LOCAL_CATALOG_SYNC_REQUIRED') return res.status(503).json({ error: 'Synchronize the local Pokémon catalog for this language before importing.', code: error.code, language: error.language });
+    if (error.code === 'LOCAL_CATALOG_UNAVAILABLE') return res.status(503).json({ error: error.message, code: error.code });
     return res.status(500).json({ error: 'Import failed' });
   }
 });

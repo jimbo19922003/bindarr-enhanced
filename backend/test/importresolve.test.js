@@ -20,6 +20,7 @@ const tcgdexApi = require('../src/tcgdexApi');
 const scryfallApi = require('../src/scryfallApi');
 const lorcastApi = require('../src/lorcastApi');
 const importRouter = require('../src/routes/importExport');
+const rareCandy = require('../src/utils/rareCandy');
 
 axios.defaults.adapter = async (config) => { throw new Error(`Unexpected network request: ${config.url}`); };
 
@@ -127,6 +128,40 @@ async function main() {
   assert.strictEqual((await db.get(`SELECT COUNT(*) n FROM collection`)).n, 3);
   assert.ok(requests.includes('/en/cards/sv01-001'));
 
+  // Rare Candy rows must not accept an unrelated card merely because a
+  // set-and-number search returned exactly one result.
+  rareCandy.client.defaults.adapter = async config => ({
+    status: 200, statusText: 'OK', headers: {}, config,
+    data: { data: { userProfile: { isPublic: true, portfolio: { products: {
+      results: ['Wrong name #1/198', 'Sprigatito #1/198'].map((name, index) => ({
+        __typename: 'CardProductV2', name, isOwned: true, quantityOwned: index + 1, number: '1/198',
+        language: { iso639Code: 'en' }, set: { name: 'Scarlet & Violet', brand: { slug: 'pokemon' } },
+      })),
+      paginationInfo: { totalCount: 2, lastKey: null },
+    } } } } },
+  });
+  const previewHandler = importRouter.stack.find(layer => layer.route?.path === '/import/rarecandy/preview').route.stack.at(-1).handle;
+  const preview = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await previewHandler({ body: { url: 'https://rarecandy.com/profile/test' } }, preview);
+  assert.strictEqual(preview.statusCode, 200);
+  const strict = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await handler({ body: { format: 'json', data: preview.body.items.map(item => ({
+    ...item, condition: 'Lightly Played', printing: 'Normal',
+  })) }, user: { id: 1, tcg_api_key: '' } }, strict);
+  assert.strictEqual(strict.statusCode, 200, JSON.stringify(strict.body));
+  assert.strictEqual(strict.body.count, 2);
+  assert.deepStrictEqual(strict.body.unresolved.map(row => row.name), ['Wrong name']);
+  assert.strictEqual((await db.get("SELECT COUNT(*) n FROM collection WHERE condition = 'Lightly Played'")).n, 2);
+  assert.strictEqual((await db.get("SELECT COUNT(*) n FROM collection WHERE condition = 'Lightly Played' AND purchase_price IS NULL")).n, 2);
+
   // MTG and Lorcana exports give set code + collector number, no card id. MTG
   // goes to Scryfall in one batch; the zero-padded 001 must still pair with #1.
   const other = await importCsv([
@@ -146,6 +181,50 @@ async function main() {
      WHERE c.game IN ('mtg', 'lorcana') ORDER BY c.card_id`);
   assert.deepStrictEqual(art.map(r => r.card_id), ['lorcana-crd_ariel', `mtg-${BREAKER}`]);
   for (const r of art) assert.ok(r.image_url.startsWith('https://'), `${r.card_id} carries its art`);
+
+  const { createPokemonLocalCatalog } = require('../src/utils/pokemonLocalCatalog');
+  const { openConnection } = require('../src/utils/salesRepository');
+  const local = createPokemonLocalCatalog({ connect: () => openConnection(tmpDb) });
+  await local.importSnapshot({ language: 'en', commit: 'a'.repeat(40),
+    sets: [{ id: 'sv01', name: 'Scarlet & Violet', serie: { id: 'sv', name: 'Scarlet & Violet' } }],
+    cards: [SPRIGATITO] });
+  await db.run("UPDATE app_settings SET pokemon_local_catalog_enabled = 1 WHERE id = 1");
+  const priorRequests = requests.length;
+  tcgdexApi.client.defaults.adapter = async config => { requests.push(config.url); throw new Error('certificate has expired'); };
+  const localImport = await importCsv(['Name,Set,Number,Quantity', 'Sprigatito,Scarlet & Violet,001/198,2'].join('\n'));
+  assert.strictEqual(localImport.statusCode, 200, JSON.stringify(localImport.body));
+  assert.strictEqual(localImport.body.count, 2);
+  assert.deepStrictEqual(localImport.body.unresolved, []);
+  assert.strictEqual(requests.length, priorRequests);
+
+  const localRareCandy = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await handler({ body: { format: 'json', data: preview.body.items.map(item => ({
+    ...item, condition: 'Lightly Played', printing: 'Normal',
+  })) }, user: { id: 1, tcg_api_key: '' } }, localRareCandy);
+  assert.strictEqual(localRareCandy.statusCode, 200, JSON.stringify(localRareCandy.body));
+  assert.strictEqual(localRareCandy.body.count, 2);
+  assert.deepStrictEqual(localRareCandy.body.unresolved.map(row => row.name), ['Wrong name']);
+  assert.strictEqual(requests.length, priorRequests);
+
+  const absentLanguage = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  const beforeMissing = (await db.get('SELECT COUNT(*) AS n FROM collection')).n;
+  await handler({ body: { format: 'json', data: [
+    { name: 'Sprigatito', set_name: 'Scarlet & Violet', collector_number: '1', quantity: 1, game: 'pokemon', language: 'English' },
+    { name: 'Other', set_name: 'Scarlet & Violet', collector_number: '1', quantity: 1, game: 'pokemon', language: 'Japanese' },
+  ] }, user: { id: 1, tcg_api_key: '' } }, absentLanguage);
+  assert.strictEqual(absentLanguage.statusCode, 503);
+  assert.strictEqual(absentLanguage.body.code, 'LOCAL_CATALOG_SYNC_REQUIRED');
+  assert.strictEqual(absentLanguage.body.language, 'ja');
+  assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM collection')).n, beforeMissing);
+  assert.strictEqual(requests.length, priorRequests);
 }
 
 main()

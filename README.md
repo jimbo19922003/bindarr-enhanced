@@ -929,6 +929,26 @@ docker run --rm -v bindarr-data:/data -v "$PWD":/backup alpine cp /data/bindarr.
 
 Restore by dropping the file back into the volume with the container stopped. Individual users can also export and re-import their own collection as CSV or JSON from the app.
 
+In **Settings → Collection Backup & Data**, a public Rare Candy profile link can
+also be reviewed for import. Owned Pokémon cards with a supported language,
+set, and collector number can be selected; other products are listed as skipped.
+Choose a condition and printing for each selected row. The profile does not
+identify grading or finish for each copy: deselect graded cards and mixed stacks
+and add those separately. Imports add copies rather than replacing existing
+ones, leave unavailable purchase prices unknown, and report
+cards that could not be matched. In local catalogue mode, importing uses the
+installed snapshot for the card's language. Otherwise it needs a working
+Pokémon provider or matching cached cards.
+
+If a rip logs `Card set list unavailable for an opening` with `certificate has
+expired`, check the server/container clock and the TLS certificate presented by
+the configured Pokémon provider or any HTTPS proxy. With local catalogue mode
+enabled, rip set lookup and card search use the installed language snapshot
+instead. Otherwise, the set lookup falls back to cached sets, but uncached card
+searches can still fail until the certificate is renewed. Do not disable TLS
+certificate verification. Bulk entries can record an opening without
+identifying and filing individual cards.
+
 **Lost the admin password?** There's no self-service reset, and `DEFAULT_ADMIN_PASSWORD` will not change an existing account — it is only used when no accounts exist. Delete the database file to start fresh and create the owner account again.
 
 > **Upgrading from before v1.5.0:** the database file was renamed `pokemon_cards.db` → `bindarr.db`. First start renames it automatically, sidecars included. Old `pokemon_cards.*.bak` backups still restore.
