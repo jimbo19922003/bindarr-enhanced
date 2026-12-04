@@ -602,15 +602,9 @@ async function initDb() {
     paused_until INTEGER
   )`);
 
-  // VESTIGIAL. This gated non-admin members building an individual per-set ORB
-  // index, and there are no per-set indexes any more — scanning is CollectorVision
-  // embeddings over a catalog, and catalog builds are admin-only (they walk a whole
-  // provider and hammer its rate limits). Nothing reads the column; the migration
-  // stays so an existing database still matches the schema this code expects, and
-  // dropping it would mean a table rebuild for no gain.
-  if (!appSettingsCols.some(c => c.name === 'allow_member_set_builds')) {
-    await run(`ALTER TABLE app_settings ADD COLUMN allow_member_set_builds INTEGER NOT NULL DEFAULT 0`);
-  }
+  // Obsolete per-set ORB controls are intentionally not migrated into fresh
+  // databases. Existing databases may retain allow_member_set_builds; no live
+  // path reads it, and dropping a column would need a table rebuild for no gain.
   // Which API English Pokémon cards and sets come from.
   //
   // TCGdex for a NEW install: 218 English sets against pokemontcg.io's 174, every

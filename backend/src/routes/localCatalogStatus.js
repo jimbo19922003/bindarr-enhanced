@@ -4,6 +4,7 @@ const {LANGUAGES} = require('../utils/languages');
 const {resolveLanguage} = require('./localPokemonSets');
 function createLocalCatalogStatusRouter({connect, modeEnabled = require('../utils/pokemonLocalMode').isPokemonLocalModeEnabled, art = require('../cardArt')}) {
   const router = express.Router();
+  const store = require('../utils/pokemonLocalCatalog').createPokemonLocalCatalog({connect});
   router.use((req, res, next) => req.user?.role === 'admin' ? next() : res.status(req.user ? 403 : 401).json({error: 'Administrator access required'}));
   router.use(express.json({limit: '8kb'}));
   router.use('/install', require('./localCatalogInstall').createLocalCatalogInstallRouter({connect}));
@@ -33,6 +34,28 @@ function createLocalCatalogStatusRouter({connect, modeEnabled = require('../util
       console.error('Local catalogue missing artwork lookup failed:', error.message);
       return res.status(503).json({error: 'Missing artwork list is unavailable'});
     } finally { if (db) await db.close().catch(() => {}); }
+  });
+  router.get('/snapshots', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const language = resolveLanguage(req.query.lang);
+    if (!language) return res.status(400).json({error: 'Unsupported catalog language'});
+    try { return res.json({language, snapshots: await store.history(language)}); }
+    catch (error) { console.error('Local catalogue snapshot history failed:', error.message); return res.status(503).json({error: 'Local catalogue snapshot history is unavailable'}); }
+  });
+  router.post('/rollback', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const language = resolveLanguage(req.body?.language);
+    const snapshotId = Number(req.body?.snapshot_id);
+    if (!language || !Number.isSafeInteger(snapshotId) || snapshotId < 1 || req.body?.confirmed !== true || Object.keys(req.body || {}).some(key => !['language','snapshot_id','confirmed'].includes(key))) {
+      return res.status(400).json({error: 'Confirm a supported language and catalog snapshot'});
+    }
+    try { return res.json({snapshot: await store.activateSnapshot(language, snapshotId)}); }
+    catch (error) {
+      if (error.code === 'CATALOG_SNAPSHOT_NOT_FOUND') return res.status(404).json({error: 'Catalog snapshot not found', code: error.code});
+      if (error.code === 'CATALOG_ROLLBACK_PAYLOAD_MISSING') return res.status(409).json({error: 'This snapshot predates restorable payloads and cannot be activated.', code: error.code});
+      console.error('Local catalogue rollback failed:', error.message);
+      return res.status(503).json({error: 'Catalog rollback failed; the active snapshot was not changed'});
+    }
   });
   router.put('/mode', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -74,8 +97,11 @@ function createLocalCatalogStatusRouter({connect, modeEnabled = require('../util
       const summary = active ? sets.reduce((sum, set) => { for (const key of ['metadataCards','cachedRows','artworkReferences','missingReferences','missingCacheRows','localArtworkWithoutReference','missingArtwork']) sum[key] += set[key]; return sum; }, {metadataCards:0,cachedRows:0,artworkReferences:0,missingReferences:0,missingCacheRows:0,localArtworkWithoutReference:0,missingArtwork:0}) : null;
       const availableLanguages = LANGUAGES.map(({code,name}) => ({code,name}));
       const localModeEnabled = await modeEnabled();
+      const scanner = require('../cvScan').catalogReadiness('pokemon', language);
+      const repairTable = await db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='pokemon_artwork_repair_job'");
+      const failedArtwork = repairTable ? await db.get("SELECT COUNT(*) AS n, SUM(CASE WHEN retry_at<=? THEN 1 ELSE 0 END) AS retryable FROM pokemon_artwork_repair_job WHERE state='unavailable'", [Date.now()]) : {n:0,retryable:0};
       await db.run('COMMIT'); began = false;
-      return res.json({language,defaultLanguage:'en',localModeEnabled,availableLanguages,snapshot:active?{commit:active.source_commit,importedAt:active.imported_at,cardCount:active.card_count,setCount:active.set_count,scanRefreshRequired:!!active.scan_refresh_required}:null,summary,sets,artwork:{downloadsVerified:false,bytesCached:null},scanner:{readiness:'not_verified'}});
+      return res.json({language,defaultLanguage:'en',localModeEnabled,availableLanguages,snapshot:active?{commit:active.source_commit,importedAt:active.imported_at,cardCount:active.card_count,setCount:active.set_count,scanRefreshRequired:!!active.scan_refresh_required}:null,summary,sets,artwork:{downloadsVerified:summary?summary.missingArtwork===0:false,localFiles:art.listIds().length,failed:failedArtwork.n||0,retryable:failedArtwork.retryable||0,bytesCached:null},scanner});
     } catch (error) {
       if (began) await db.run('ROLLBACK').catch(() => {});
       console.error('Local catalog status failed:', error.message);

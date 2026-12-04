@@ -17,6 +17,7 @@
 // every embedding whose image_url has not changed.
 const fs = require('fs');
 const path = require('path');
+const { createHash } = require('crypto');
 const sharp = require('sharp');
 const ort = require('onnxruntime-node');
 const db = require('./db');
@@ -430,7 +431,9 @@ async function embedPhase(job) {
     }
   } catch { prev = null; }
 
-  const session = await ort.InferenceSession.create(path.join(MODEL_DIR, 'milo.onnx'), {
+  const modelPath = path.join(MODEL_DIR, 'milo.onnx');
+  const modelSha256 = createHash('sha256').update(fs.readFileSync(modelPath)).digest('hex');
+  const session = await ort.InferenceSession.create(modelPath, {
     intraOpNumThreads: 1, interOpNumThreads: 1, executionMode: 'sequential',
   });
 
@@ -530,7 +533,7 @@ async function embedPhase(job) {
   fs.writeFileSync(binPath(job.game, job.lang) + '.tmp', bin);
   fs.writeFileSync(metaPath(job.game, job.lang) + '.tmp', JSON.stringify({
     dim, ids, srcs, game: job.game, lang: job.lang,
-    model: 'milo1', builtAt: new Date().toISOString(),
+    model: 'milo1', modelSha256, builtAt: new Date().toISOString(),
   }));
   fs.renameSync(binPath(job.game, job.lang) + '.tmp', binPath(job.game, job.lang));
   fs.renameSync(metaPath(job.game, job.lang) + '.tmp', metaPath(job.game, job.lang));

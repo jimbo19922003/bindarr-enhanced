@@ -20,6 +20,9 @@ export default function LocalCatalogStatusPanel({onBuildScan, scanProgress}) {
   const [setsLoading, setSetsLoading] = useState(false);
   const [modeLoading, setModeLoading] = useState(false);
   const [job, setJob] = useState(null);
+  const [snapshots, setSnapshots] = useState([]);
+  const [snapshotId, setSnapshotId] = useState('');
+  const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [error, setError] = useState('');
   const [setsError, setSetsError] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -59,6 +62,22 @@ export default function LocalCatalogStatusPanel({onBuildScan, scanProgress}) {
       .finally(() => { if (live) setSetsLoading(false); });
     return () => { live = false; controller.abort(); };
   }, [language]);
+
+  useEffect(() => {
+    let live = true;
+    setSnapshotLoading(true);
+    fetch(`/api/admin/local-catalog/snapshots?lang=${encodeURIComponent(language)}`, {cache:'no-store'})
+      .then(async response => { const result = await response.json(); if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`); return result; })
+      .then(result => {
+        if (!live) return;
+        const history = result.snapshots || [];
+        setSnapshots(history);
+        setSnapshotId(current => history.some(item => String(item.id) === current) ? current : '');
+      })
+      .catch(failure => { if (live) setError(failure.message); })
+      .finally(() => { if (live) setSnapshotLoading(false); });
+    return () => { live = false; };
+  }, [language, refresh]);
 
   useEffect(() => {
     if (!['checking','fetching','saving'].includes(syncPhase)) return undefined;
@@ -139,6 +158,20 @@ export default function LocalCatalogStatusPanel({onBuildScan, scanProgress}) {
     }
   };
 
+  const rollbackSnapshot = async () => {
+    const selected = snapshots.find(item => String(item.id) === snapshotId);
+    if (!selected || selected.active || !window.confirm(t('localCatalog.confirmRollback', {revision:selected.source_commit,language:languageNames[language] || language}))) return;
+    setSnapshotLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/admin/local-catalog/rollback', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({language,snapshot_id:selected.id,confirmed:true})});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      setRefresh(value => value + 1);
+    } catch (failure) { setError(failure.message); }
+    finally { setSnapshotLoading(false); }
+  };
+
   const refreshSets = async () => {
     setSetsLoading(true);
     setSetsError('');
@@ -210,6 +243,7 @@ export default function LocalCatalogStatusPanel({onBuildScan, scanProgress}) {
       <div style={{fontSize:'0.82rem',color:'var(--text-secondary)'}}>
         <strong style={{color:'var(--text-strong)'}}>{data.snapshot ? t('localCatalog.syncedSummary', {cards: number(data.summary?.metadataCards), sets: number(data.snapshot.setCount)}) : t('localCatalog.noSyncedData')}</strong>
         {data.snapshot && <div>{t('localCatalog.snapshotUpdated', {date: importedAt})} {t('localCatalog.onlySelectedSetUpdated')}</div>}
+        <div>{t(`localCatalog.scanner.${data.scanner?.readiness || 'not_verified'}`, {cards:number(data.scanner?.cards)})}</div>
       </div>
       <label style={{display:'flex',gap:'0.45rem',alignItems:'center',fontSize:'0.82rem',color:'var(--text-strong)'}}>
         <input type="checkbox" checked={!!data.localModeEnabled} disabled={modeLoading} onChange={event => updateMode(event.target.checked)} />
@@ -225,6 +259,14 @@ export default function LocalCatalogStatusPanel({onBuildScan, scanProgress}) {
     <details open={advancedOpen} onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
       <summary style={{cursor:'pointer',color:'var(--text-secondary)',fontSize:'0.82rem'}}>{t('localCatalog.advancedTools')}</summary>
       <p style={{color:'var(--text-secondary)',fontSize:'0.78rem',lineHeight:1.45}}>{t('localCatalog.bundleDescription')}</p>
+      {snapshots.length > 1 && <div style={{display:'flex',gap:'0.5rem',alignItems:'end',flexWrap:'wrap',border:'1px solid var(--border-glass)',padding:'0.75rem'}}>
+        <label style={{flex:'1 1 16rem'}}>{t('localCatalog.snapshotRollback')} <select className="select-control" value={snapshotId} onChange={event => setSnapshotId(event.target.value)} disabled={snapshotLoading}>
+          <option value="">{t('localCatalog.snapshotChoose')}</option>
+          {snapshots.map(item => <option key={item.id} value={item.id}>{new Date(item.imported_at).toLocaleString()} · {item.source_commit.slice(0, 8)} · {item.active ? t('localCatalog.snapshotActive') : `${number(item.card_count)} ${t('localCatalog.cards')}`}</option>)}
+        </select></label>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={!snapshotId || snapshotLoading || snapshots.find(item => String(item.id) === snapshotId)?.active} onClick={rollbackSnapshot}>{t('localCatalog.rollback')}</button>
+        <small style={{width:'100%',color:'var(--text-secondary)'}}>{t('localCatalog.rollbackHint')}</small>
+      </div>}
       <LocalCatalogImportPanel language={language} onImported={() => setRefresh(value => value + 1)} />
       <ArtworkRecoveryPanel />
     </details>

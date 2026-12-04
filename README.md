@@ -375,8 +375,11 @@ All optional.
 | `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` | `client_secret_basic` | Token endpoint client authentication method. Set to client_secret_basic or client_secret_post. |
 | `NODE_EXTRA_CA_CERTS` | — | PEM file of a private root CA to trust, for an identity provider whose certificate it signed. See [SSO with a private CA](#sso-with-a-private-ca). |
 | `TRUST_PROXY` | — | Number of proxy hops (usually `1`) when a reverse proxy terminates TLS, so rate limiting sees the real client IP. |
-| `CV_MODEL_DIR` | `/app/database/models` in the image | Where the scan models and catalogs live. Must be on persistent storage, or an image update discards every catalog you built. |
+| `CV_MODEL_DIR` | `/app/database/models` in the image | Where the scan models and catalogs live. Must be on persistent storage, or an image update discards every catalog you built. Locally built indexes record the exact Milo ONNX fingerprint and are refused after the model changes until rebuilt. |
 | `CV_SCAN_GAP` | `0.10` | How far a match must stand above its runner-ups before it counts as an answer rather than "this card is not in the catalog". Lower accepts more guesses. |
+| `CATALOG_AUTO_UPDATE` | enabled | `0` disables automatic scanner-catalog updates and six-hour local Pokémon metadata release checks. |
+| `POKEMON_CATALOG_RELEASE_REPOSITORY` | `jimbo19922003/bindarr-enhanced` | GitHub repository used for validated Pokémon metadata releases. Release tags, manifests, checksums, commit, counts, and licenses are verified before import. |
+| `POKEMON_CATALOG_BUNDLE_DIR` | unset | Optional operator-staged bundle directory for the Admin preview/install workflow. Requests cannot choose arbitrary paths. |
 | `BACKUP_INTERVAL_HOURS` | `24` | Automatic database snapshot interval. `0` disables. |
 | `BACKUP_KEEP_LAST` | `10` | How many snapshots to retain. |
 
@@ -476,6 +479,27 @@ Switching provider keeps existing collection entries and their IDs. Existing sca
 catalogs remain usable; rebuild the relevant language catalog to include the new
 provider's cards. This is an alternative an admin can select when another provider
 is unavailable, not automatic failover or a migration of existing cards.
+
+**Admin → Catalogs → Pokémon local metadata** can install a validated release
+snapshot for a language and optionally enable strict local search. Imports are
+transactional and preserve collection references, acquisition costs, and existing
+prices. Previous complete snapshots retain their exact metadata and can be restored
+from **Advanced catalogue tools** after confirmation. A rollback marks the scanner
+index for rebuild without touching owned copies or quotes.
+
+With strict local mode disabled, a remote TCGdex outage first tries an installed
+local snapshot. If neither has a safe result, exact English name + set + collector
+number searches may try CardDex and then PokéWallet; mismatched, ambiguous,
+truncated, or unsupported results are never minted into collection IDs. Strict
+local mode remains fail-closed and never escapes to a public provider. Installed
+release snapshots are checked at startup and every six hours, and failed updates
+leave the active snapshot unchanged.
+
+The English and Japanese release candidate for upstream commit
+`f4c5c759a18d154fba6de71d96c49a56eac73602` was compiled and imported in a
+disposable database: 21,439 English cards / 206 sets and 13,361 Japanese cards /
+204 sets, with IDs, prices, collection links, and repeat-import behavior verified.
+It contains metadata and artwork references, not image bytes or scanner embeddings.
 
 API contract and coverage: [documentation](https://pokemontcgapi.com/docs),
 [OpenAPI](https://pokemontcgapi.com/openapi.json),

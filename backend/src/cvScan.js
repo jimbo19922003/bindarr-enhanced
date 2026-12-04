@@ -15,6 +15,7 @@
 // enabled is a licensing decision, not just a technical one — see docs.
 const fs = require('fs');
 const path = require('path');
+const { createHash } = require('crypto');
 const sharp = require('sharp');
 const ort = require('onnxruntime-node');
 const { loadNpz } = require('./utils/npz');
@@ -88,6 +89,30 @@ function catalogPath(game) {
   return path.join(MODEL_DIR, `milo-${game}.npz`);
 }
 
+function modelSha256() {
+  const file = path.join(MODEL_DIR, 'milo.onnx');
+  return fs.existsSync(file) ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null;
+}
+
+function catalogReadiness(game = 'mtg', lang) {
+  if (!fs.existsSync(path.join(MODEL_DIR, 'cornelius.onnx')) || !fs.existsSync(path.join(MODEL_DIR, 'milo.onnx'))) {
+    return {readiness: 'models_missing'};
+  }
+  if (hasLocal(game, lang)) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(localMeta(game, lang), 'utf8'));
+      const bytes = fs.statSync(localBin(game, lang)).size;
+      const validShape = Number.isSafeInteger(meta.dim) && meta.dim > 0 && Array.isArray(meta.ids) && bytes === meta.ids.length * meta.dim * 4;
+      const compatible = validShape && (!meta.modelSha256 || meta.modelSha256 === modelSha256());
+      return {readiness: compatible ? 'ready' : validShape ? 'model_mismatch' : 'catalog_invalid', local: true, cards: validShape ? meta.ids.length : 0, dimension: meta.dim || null, modelFingerprint: meta.modelSha256 || null, modelVerified: !!meta.modelSha256};
+    } catch {
+      return {readiness: 'catalog_invalid', local: true};
+    }
+  }
+  if (lang && lang !== 'en' && lang !== 'English') return {readiness: 'language_catalog_missing', local: false};
+  return fs.existsSync(catalogPath(game)) ? {readiness: 'published_catalog', local: false} : {readiness: 'catalog_missing', local: false};
+}
+
 // A locally built catalog wins when present. Its ids are card_cache primary keys,
 // so every hit resolves by construction — which the published Pokemon catalog
 // cannot promise, being keyed by TCGplayer product ids of which only ~24% map to
@@ -155,8 +180,11 @@ async function load(game = 'mtg', lang) {
         const buf = fs.readFileSync(localBin(game, useLang));
         const dim = meta.dim;
         const n = meta.ids.length;
-        if (buf.length !== n * dim * 4) {
-          throw new Error(`local ${game} catalog is ${buf.length} bytes, expected ${n * dim * 4}`);
+        if (!Number.isSafeInteger(dim) || dim < 1 || !Number.isSafeInteger(n) || n < 1 || buf.length !== n * dim * 4) {
+          throw new Error(`local ${game} catalog shape is invalid`);
+        }
+        if (meta.modelSha256 && meta.modelSha256 !== modelSha256()) {
+          throw new Error(`local ${game} catalog was built with a different milo model`);
         }
         const cat = new Float32Array(buf.buffer, buf.byteOffset, n * dim);
         console.log(`cvScan: ${key} LOCAL catalog ${n} x ${dim}d loaded in ${Date.now() - t0} ms`);
@@ -434,6 +462,7 @@ async function match(imageBuffer, game = 'mtg', topK = 8, opts = {}) {
   // L2-normalised, so this vector goes straight into the cosine sweep.
   const out = await cats[0].milo.run({ image: toTensor(det.rgb, EMBED_SIZE) });
   const emb = out.embedding.data;
+  if (cats.some(c => emb.length !== c.dim)) throw new Error('Scanner embedding dimension does not match the loaded catalog');
 
   // Cosines from different catalogs are directly comparable — same model, same
   // normalisation — so the merged list is just every sweep's hits sorted by score.
@@ -536,6 +565,7 @@ async function scoreCards(imageBuffer, game = 'mtg', cards = [], opts = {}) {
 
     const out = await cats[0].milo.run({ image: toTensor(det.rgb, EMBED_SIZE) });
     const emb = out.embedding.data;
+    if (cats.some(c => emb.length !== c.dim)) throw new Error('Scanner embedding dimension does not match the loaded catalog');
 
     for (const c of cats) {
       if (!c.idMap) {
@@ -626,5 +656,5 @@ function reloadModels() {
   models = null;
 }
 
-module.exports = { match, load, loadAll, isBuilt, builtLangs, reload, reloadModels, scoreCards, STRONG_SIM, STRONG_MARGIN, GAP_FLOOR };
+module.exports = { match, load, loadAll, isBuilt, builtLangs, catalogReadiness, reload, reloadModels, scoreCards, STRONG_SIM, STRONG_MARGIN, GAP_FLOOR };
 

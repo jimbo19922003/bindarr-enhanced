@@ -200,7 +200,7 @@ function OpenedPerformance({ performance, t, money }) {
                 <thead>
                   <tr>
                     {SORTS.map(key => (
-                      <th key={key} className={key === 'openedValue' || key === 'sinceOpen' || key === 'recoveryPercent' ? 'hide-mobile' : undefined} aria-sort={sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                      <th key={key} className={key === 'openedValue' || key === 'recoveryPercent' ? 'hide-mobile' : undefined} aria-sort={sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
                         <button type="button" onClick={() => toggle(key)} style={{ background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit', cursor: 'pointer' }}>
                           {t(`dash.openedCol.${key}`)}{mark(key)}
                         </button>
@@ -216,7 +216,7 @@ function OpenedPerformance({ performance, t, money }) {
                       <td>{active.currency} {money(row.cost)}</td>
                       <td>{active.currency} {money(row.knownValue)}</td>
                       <td className="hide-mobile">{row.openedValue == null ? '—' : `${active.currency} ${money(row.openedValue)}`}</td>
-                      <td className="hide-mobile" style={{ color: row.sinceOpen == null ? 'var(--text-muted)' : tone(row.sinceOpen) }}>{row.sinceOpen == null ? '—' : signed(active.currency, row.sinceOpen, money)}</td>
+                      <td style={{ color: row.sinceOpen == null ? 'var(--text-muted)' : tone(row.sinceOpen) }}>{row.sinceOpen == null ? '—' : signed(active.currency, row.sinceOpen, money)}</td>
                       <td style={{ color: tone(row.difference), fontWeight: 700 }}>{signed(active.currency, row.difference, money)}</td>
                       <td className="hide-mobile">{row.recoveryPercent == null ? '—' : `${row.recoveryPercent}%`}</td>
                       <td className="hide-mobile">{t('dash.openedRowPulls', { pulls: row.recordedPulls, unpriced: row.unpricedPulls })}</td>

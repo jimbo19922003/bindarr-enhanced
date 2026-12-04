@@ -1,5 +1,5 @@
 'use strict';
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
 
 test('an empty artwork selection is an error and never writes or reloads a scan index',async()=>{
  let writes=0,inferences=0,reloads=0;
@@ -7,6 +7,7 @@ test('an empty artwork selection is an error and never writes or reloads a scan 
  const modules={
   fs:{...fs,writeFileSync:()=>{writes++;throw new Error('Unexpected index write');},renameSync:()=>{writes++;throw new Error('Unexpected index replacement');}},
   path,
+  crypto,
   sharp:()=>{throw new Error('Unexpected image processing');},
   'onnxruntime-node':{InferenceSession:{create:async()=>{inferences++;throw new Error('Unexpected model startup');}}},
   './db':{all:async()=>[]},

@@ -13,7 +13,10 @@ function createGithubCommitReader({get,token=process.env.TCGDEX_GITHUB_TOKEN}={}
 }
 function createPokemonCatalogSync({store,loadSnapshot,reader=createGithubCommitReader(),languages=['en'],now=Date.now,intervalMs=6*60*60*1000,retryMs=15*60*1000,schedule=setInterval,unschedule=clearInterval}){
  if(!store||typeof store.status!=='function'||typeof store.importSnapshot!=='function'||typeof loadSnapshot!=='function')throw new TypeError('Store and pinned repository snapshot loader are required');
- const allowed=new Set(LANGUAGES.map(l=>l.code));if(!Array.isArray(languages)||!languages.length||new Set(languages).size!==languages.length||languages.some(l=>!allowed.has(l)))throw new TypeError('Invalid sync language list');
+ const allowed=new Set(LANGUAGES.map(l=>l.code));
+ const validateLanguages=(list,emptyAllowed)=>{if(!Array.isArray(list)||!emptyAllowed&&!list.length||new Set(list).size!==list.length||list.some(l=>!allowed.has(l)))throw new TypeError('Invalid sync language list');return list;};
+ if(typeof languages!=='function')validateLanguages(languages,false);
+ const languageList=async()=>validateLanguages(typeof languages==='function'?await languages():languages,typeof languages==='function');
  if(!Number.isSafeInteger(intervalMs)||intervalMs<60000||!Number.isSafeInteger(retryMs)||retryMs<1000)throw new TypeError('Invalid sync interval');
  let inflight=null,timer=null,nextAllowedAt=0;
  let state={running:false,lastCheckedAt:null,lastFinishedAt:null,upstreamCommit:null,languages:{}};
@@ -21,8 +24,8 @@ function createPokemonCatalogSync({store,loadSnapshot,reader=createGithubCommitR
  const failed=(error,language)=>{nextAllowedAt=Math.max(nextAllowedAt,cooldown(error,now(),retryMs));const item={state:'failed',code:error.code||'CATALOG_SYNC_FAILED',message:'Sync failed; the last successfully imported catalog remains available.'};if(language)state.languages[language]=item;else state.error=item;};
  async function run(){
   state={...state,running:true,lastCheckedAt:new Date(now()).toISOString(),error:null,languages:{}};
-  try{const commit=await reader.read();if(!SHA.test(commit||''))throw Object.assign(new Error('Invalid commit'),{code:'CATALOG_COMMIT_INVALID'});state.upstreamCommit=commit;
-   for(const language of languages){
+  try{const selected=await languageList();if(!selected.length){state.running=false;state.lastFinishedAt=new Date(now()).toISOString();return status();}const commit=await reader.read();if(!SHA.test(commit||''))throw Object.assign(new Error('Invalid commit'),{code:'CATALOG_COMMIT_INVALID'});state.upstreamCommit=commit;
+   for(const language of selected){
     try{const previous=await store.status(language);if(previous?.source_commit===commit){state.languages[language]={state:'unchanged',commit};continue;}state.languages[language]={state:'importing',commit};const snapshot=await loadSnapshot({commit,language});if(snapshot?.commit!==commit||snapshot?.language!==language)throw Object.assign(new Error('Snapshot provenance differs'),{code:'CATALOG_PROVENANCE_MISMATCH'});const result=await store.importSnapshot(snapshot);state.languages[language]={state:'updated',commit,cardCount:result.card_count,setCount:result.set_count,scanRefreshRequired:!!result.scan_refresh_required};
     }catch(error){failed(error,language);if([403,429].includes(error.response?.status))break;}
    }

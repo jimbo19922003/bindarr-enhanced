@@ -273,6 +273,37 @@ async function autoUpdateCatalogs() {
   }
 }
 
+function startPokemonLocalCatalogSync() {
+  if (process.env.CATALOG_AUTO_UPDATE === '0') return;
+  const { createPokemonLocalCatalog } = require('./utils/pokemonLocalCatalog');
+  const { createRepositoryCatalogueSource } = require('./utils/repositoryCatalogueSource');
+  const { createPokemonCatalogSync } = require('./utils/pokemonCatalogSync');
+  const { openConnection } = require('./utils/salesRepository');
+  const connect = () => openConnection(db.dbPath);
+  const store = createPokemonLocalCatalog({ connect });
+  const source = createRepositoryCatalogueSource();
+  let release = null;
+  const sync = createPokemonCatalogSync({
+    store,
+    languages: async () => {
+      const table = await db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='pokemon_catalog_active'");
+      if (!table) return [];
+      return (await db.all('SELECT language FROM pokemon_catalog_active ORDER BY language')).map(row => row.language);
+    },
+    reader: { read: async () => {
+      release = await source.discover();
+      return release.commit;
+    } },
+    loadSnapshot: async ({ commit, language }) => {
+      if (!release || release.commit !== commit) release = await source.discover();
+      if (!release || release.commit !== commit) throw Object.assign(new Error('Catalogue release changed during refresh'), { code: 'CATALOG_PROVENANCE_MISMATCH' });
+      return source.load(release, language);
+    },
+  });
+  sync.start();
+  sync.sync().catch(error => console.error('Pokémon local catalog sync failed:', error.message));
+}
+
 // Initialize Database on startup
 let dbReady = false;
 db.initDb()
@@ -284,6 +315,7 @@ db.initDb()
     await require('./utils/investmentLedger').install(db);
     require('./utils/dailyPerformance').start();
     dbReady = true;
+    startPokemonLocalCatalogSync();
     console.log('Database tables verified/created successfully.');
 
     // Un-stack legacy multi-quantity entries so every copy is its own row (one

@@ -8,8 +8,8 @@ async function correctionReport(directory,languages=['en','ja']){
  const file=join(directory,'UPSTREAM-CORRECTIONS.json');let stat;
  try{stat=await fs.lstat(file);}catch(error){if(error.code==='ENOENT')return {sourceCorrections:[],compilationScope:null};throw error;}
  assert.ok(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=8192,'Invalid source correction report');
- const report=JSON.parse(await fs.readFile(file,'utf8'));assert.equal(report.schemaVersion,1);assert.ok(Array.isArray(report.corrections));assert.equal(report.corrections.length,languages.some(l=>ASIAN.has(l))?1:0);
- const sourceCorrections=report.corrections.map(item=>{assert.equal(item.path,'data-asia/BW/BW3b.ts');assert.equal(item.beforeGitBlob,'e731fefb7dffb273cc92ae0415a063f7fe0680c8');assert.equal(item.afterGitBlob,'4fb8997cefb0ddd743cca660744201b35b800c3f');assert.equal(typeof item.applied,'boolean');return {path:item.path,beforeGitBlob:item.beforeGitBlob,afterGitBlob:item.afterGitBlob,applied:item.applied};});
+ const report=JSON.parse(await fs.readFile(file,'utf8'));assert.equal(report.schemaVersion,1);assert.ok(Array.isArray(report.corrections));const expected=languages.some(l=>ASIAN.has(l))?[{path:'data-asia/BW/BW3b.ts',before:'e731fefb7dffb273cc92ae0415a063f7fe0680c8',after:'4fb8997cefb0ddd743cca660744201b35b800c3f'},{path:'data-asia/BW/BW8b.ts',before:'fcc0f3e7ef47373c8bcedaa2f134eeeb8d99cffd',after:'8baa099613ebdf5a50904340583224e2762a4f7a'}]:[];assert.equal(report.corrections.length,expected.length);
+ const sourceCorrections=report.corrections.map((item,index)=>{const pin=expected[index];assert.equal(item.path,pin.path);assert.equal(item.beforeGitBlob,pin.before);assert.equal(item.afterGitBlob,pin.after);assert.equal(typeof item.applied,'boolean');return {path:item.path,beforeGitBlob:item.beforeGitBlob,afterGitBlob:item.afterGitBlob,applied:item.applied};});
  const scope=report.compilerScope||null;
  if(scope){assert.deepEqual(scope.languages,languages);assert.deepEqual(scope.historyFolders,[...new Set(languages.map(l=>ASIAN.has(l)?'data-asia':'data'))]);assert.equal(scope.sourceEdits?.length,2);for(const [index,name,hash] of [[0,'server/compiler/index.ts','582d190542cac47c1a0ff9b378c72ad12d8e3ec5'],[1,'server/compiler/utils/util.ts','a3279e95b7d05542722121396c01bbf3b59c0a6d']]){assert.equal(scope.sourceEdits[index].path,name);assert.equal(scope.sourceEdits[index].beforeGitBlob,hash);assert.match(scope.sourceEdits[index].afterGitBlob,/^[a-f0-9]{40}$/);}}
  return {sourceCorrections,compilationScope:scope};
@@ -21,7 +21,7 @@ async function main(){
  const temporary=await fs.mkdtemp(join(tmpdir(),'catalog-validation-')),file=join(temporary,'catalog.db'),reports=[];
  try{
   await fs.writeFile(file,'');const connect=()=>openConnection(file),db=await connect();
-  try{await db.exec(`CREATE TABLE card_cache(id TEXT PRIMARY KEY,name TEXT,printed_name TEXT,supertype TEXT,subtypes TEXT,types TEXT,rarity TEXT,set_id TEXT,set_name TEXT,number TEXT,image_url TEXT,game TEXT,language TEXT,price_trend REAL,price_1st_edition REAL,price_source TEXT,price_currency TEXT,last_updated TEXT);CREATE TABLE collection(id INTEGER PRIMARY KEY,card_id TEXT REFERENCES card_cache(id));`);}finally{await db.close();}
+  try{await db.exec(`CREATE TABLE card_cache(id TEXT PRIMARY KEY,name TEXT,printed_name TEXT,supertype TEXT,subtypes TEXT,types TEXT,rarity TEXT,set_id TEXT,set_name TEXT,number TEXT,image_url TEXT,game TEXT,language TEXT,available_printings TEXT,illustrator TEXT,price_trend REAL,price_1st_edition REAL,price_source TEXT,price_currency TEXT,last_updated TEXT);CREATE TABLE collection(id INTEGER PRIMARY KEY,card_id TEXT REFERENCES card_cache(id));`);}finally{await db.close();}
   const store=createPokemonLocalCatalog({connect}),load=createCompiledSnapshotLoader({directory});
   for(const language of languages){
    const snapshot=await load({commit,language}),data=normalize(snapshot),sample=data.cards[0],seed=await connect();

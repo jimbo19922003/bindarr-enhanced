@@ -44,6 +44,7 @@ export default function CatalogArtworkCoverage({ language, data, onChanged }) {
       local: number(summary.localArtworkWithoutReference),
       missing: number(summary.missingArtwork),
     })}</p>
+    {data.artwork?.failed > 0 && <p role="status">{t('localCatalog.artworkFailures', {count:number(data.artwork.failed),retryable:number(data.artwork.retryable)})}</p>}
     <p>{t('localCatalog.artworkCoverageNote')}</p>
     <label>{t('localCatalog.artworkReviewSet')}{' '}
       <select className="select-control" value={selected ? setId : ''} onChange={event => {

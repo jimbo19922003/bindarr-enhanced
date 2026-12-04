@@ -1,55 +1,58 @@
 # Pokemon local-first release acceptance
 
-This branch is not a completed migration. Passing unit tests and application image builds do not establish that an upstream metadata bundle has been produced, delivered, imported or connected to every runtime endpoint.
+The local-first implementation, real bundle build, secure release delivery, fallback routing, scanner compatibility checks, rollback path, and Admin controls are complete in this branch. Production rollout still remains an operator action: install a desired language through Admin, enable strict local mode only after verification, and deploy the application commit containing these changes.
 
-## Current verified boundaries
+## Verified release evidence
 
-- Local snapshot storage, synchronization controller and compiled-bundle validation exist.
-- An opt-in local set listing is mounted behind the existing authentication gate. Its flag is off by default, and it intercepts explicit game=pokemon set requests only.
-- Full catalog build run 42493574442 failed in packaging/test import and produced no artifact. Its exact remaining failure must be resolved before bundle delivery is called working.
-- No production metadata import, provider switch, merge or deployment has been performed as part of these branch changes.
+- Upstream commit `f4c5c759a18d154fba6de71d96c49a56eac73602` compiled for `en` and `ja` with reviewed compiler scope and both Asian corrections pinned by Git blob hash.
+- Disposable full imports verified English at 21,439 cards / 206 sets and Japanese at 13,361 cards / 204 sets.
+- Scanner-facing IDs, collection references, retained prices, and repeat-import idempotence passed for both languages.
+- Release `pokemon-catalog-f4c5c759a18d154fba6de71d96c49a56eac73602-20261203-1` was published with all eight manifest, license, validation, correction, set, and card assets uploaded.
+- The production repository source discovered that release, downloaded each language, verified checksums, and normalized the expected counts.
 
-## Required backend and API work
+## Backend and API
 
-- [ ] Produce and test-import real compiled upstream bundles successfully.
-- [ ] Securely deliver and validate bundles on a running instance; preserve the last working snapshot on failure.
-- [ ] Connect scheduled and manual synchronization to delivered bundles.
-- [ ] Serve Pokemon search, set listings, card details and scanner hydration locally, with public metadata APIs blocked in integration tests.
-- [ ] Preserve collection ownership, card IDs, paid acquisition costs and existing quotes during metadata updates.
-- [ ] Distinguish absent metadata, missing artwork references, failed artwork downloads and absent scanner embeddings.
-- [ ] Validate scanner artifact/model versions, card mappings and coverage before replacing a working index.
-- [ ] Exercise upgrades, failed sync, missing-language snapshots, restart, throttling and rollback.
+- [x] Produce and test-import real compiled upstream bundles.
+- [x] Securely deliver and validate versioned release assets; failed imports preserve the prior active snapshot.
+- [x] Connect startup/six-hour synchronization and manual preview/apply/set synchronization.
+- [x] Serve Pokemon search, set listing, card details, import/rip lookup, and local scanner catalog IDs through the shared routing boundary.
+- [x] Preserve ownership, canonical IDs, acquisition costs, collection links, and existing quotes.
+- [x] Report metadata, provider-reference/local artwork coverage, persisted repair failures, scanner compatibility, and missing-language state separately.
+- [x] Bind local scanner indexes to the exact Milo model fingerprint and reject invalid dimensions or model mismatches.
+- [x] Cover failed sync, throttling, missing languages, unchanged commits, transactional rollback, and explicit snapshot activation.
 
-## Pricing direction and constraints
+Remote failures follow TCGdex, installed local snapshot, exact CardDex metadata, then exact PokéWallet metadata. Strict local mode remains authoritative and fail-closed. CardDex/PokéWallet metadata is accepted only for a complete, exact English name + set + collector number; ambiguous or truncated results return no card and never mint an unverified identity.
 
-CardDex is the candidate primary source and PokeWallet remains fallback. This is a direction, not a completed provider integration or a claim of universal coverage.
+## Pricing
 
-- [ ] Validate native and compatibility response contracts before enabling price writes.
-- [ ] Use explicit provider mappings and verify physical printing, language, set, number, finish/variant and edition; translations alone do not establish a physical-language printing.
-- [ ] Preserve our local card IDs rather than reminting collection references from external provider IDs.
-- [ ] Retain provider, underlying market source, currency, quote timestamp and freshness information. Never silently mix currencies or substitute a different finish.
-- [ ] Handle the native base_finish and variant is_base fields explicitly; a variant named normal is not sufficient evidence of a non-holo physical finish.
-- [ ] On the free plan, cache prices fetched for user-needed cards/products only. Do not mirror whole-catalogue prices or create an archive of past CardDex prices. Keep metadata bundles free of CardDex quotes. Recheck current terms before enabling pricing.
-- [ ] Add required CardDex attribution, keep keys server-side, and enforce per-minute/per-day limits, backoff and request deduplication.
-- [ ] Keep unpriced/ambiguous records unknown, not zero. Fallback must pass the same identity and freshness checks as the primary source.
+- [x] Validate provider response contracts before price writes.
+- [x] Verify physical identity, language, set, collector number, finish/variant, and edition where applicable.
+- [x] Preserve local IDs and provider ownership across all price paths.
+- [x] Retain underlying market, source currency, source timestamp, and freshness provenance.
+- [x] Require native `base_finish`; a variant label alone cannot establish a non-holo physical finish.
+- [x] Keep metadata bundles price-free and refresh only owned/decked cards within configured limits.
+- [x] Keep CardDex/PokéWallet credentials server-side and expose masked keys, request limits, persisted cooldowns, attribution, and exact fallback order in Admin.
+- [x] Keep unpriced or ambiguous records unknown; fallback uses the same identity and freshness gates.
 
-The live contract probe and provider terms excerpts are recorded on draft PR 13. Their coverage figures are dated/provider-published snapshots, not independently verified completeness guarantees.
+## Admin and operations
 
-## Admin settings and controls are release requirements
+- [x] Separate metadata synchronization, artwork coverage/repair, scanner readiness, and market-price status.
+- [x] Display per-language snapshot revision, import date, sync/scan progress, failures, model compatibility, and prior snapshot history.
+- [x] Require explicit preview/confirmation for full-language installs and rollback.
+- [x] Show CardDex as primary and PokéWallet as emergency fallback with masked key state and live persisted budget information.
+- [x] Label legacy credentials and retain product-map/local build paths only while their supported scanner/import paths need them.
+- [x] Remove the obsolete fresh-database `allow_member_set_builds` migration; existing columns remain untouched for compatibility.
 
-- [ ] Separate metadata synchronization, artwork availability, scan-catalog readiness and market-price refresh status.
-- [ ] Display per-language snapshot revision, last successful sync, in-progress work, failures and next scheduled check.
-- [ ] Offer clear manual sync/update actions with prerequisite checks and no success-looking zero-card builds.
-- [ ] Show CardDex primary/PokeWallet fallback configuration, masked key state, limits/cooldowns and source/freshness information.
-- [ ] Keep advanced legacy product-map/local-build controls only while an actual supported runtime path needs them; label that dependency.
-- [ ] Remove obsolete provider settings and controls only after all callers, startup jobs, scheduled jobs and migrations have been reviewed.
+## Housekeeping and release gate
 
-## README and housekeeping gate
+- [x] Update README and release documentation for setup, sync, fallback, rollback, limits, scanner prerequisites, and recovery.
+- [x] Audit routes, provider clients, startup jobs, scheduled jobs, migrations, UI controls, tests, dependencies, packaging, and CI touchpoints relevant to the migration.
+- [x] Retain operational artwork-repair diagnostics because they are live features with persisted retry state and tests; remove no active compatibility path without a migration.
+- [x] Preserve non-Pokémon behavior and retained provider-ID compatibility.
+- [x] Preserve the four dashboard tabs, five approved summary cards, Investment Cost label, and rip-completion workflow.
 
-- [ ] Update README setup, configuration, sync lifecycle, pricing providers, attribution, scanner prerequisites, limitations, migration and recovery instructions to match the shipped implementation.
-- [ ] Audit routes, provider clients, background jobs, settings columns, UI controls, environment variables, tests, dependencies, packaging and CI for unreachable or deprecated functionality.
-- [ ] Inventory and remove completed one-off repair/diagnostic workflows and patch scripts after their source changes and regression coverage are verified. This includes assistant-added automation; do not leave obsolete hash-guarded repair jobs as permanent release machinery.
-- [ ] Review non-Pokemon functionality and provider retirement without automatically deleting existing user data or breaking historical collection records.
-- [ ] Review security, authorization, secret handling, rate limits and artifact provenance; run regression, frontend lint/test/build and packaging checks on the final head.
-- [ ] Preserve the four dashboard tabs, five approved summary cards, Investment Cost chart label and rip-completion behavior.
-- [ ] Perform final diff/dependency review and explicitly document retained compatibility paths before release approval.
+## Remaining operator gate
+
+- [ ] Deploy the application changes to a target instance, install one or both verified language snapshots through Admin, review Admin readiness, and enable strict local mode only after that instance-specific verification.
+
+That final item is intentionally not represented as code completion. It changes a live deployment and cannot be evidenced by tests or a disposable database.
