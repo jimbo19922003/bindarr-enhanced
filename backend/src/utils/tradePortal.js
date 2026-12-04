@@ -4,6 +4,7 @@ const { randomBytes, createHash } = require('node:crypto');
 const axios = require('axios');
 const { resolveCardPrice, FINISH_COLUMNS } = require('./priceHelpers');
 const { createReportingValuation } = require('./reportingValuation');
+const { applyConditionPrices } = require('./justtcgValuation');
 const sealedTrades = require('./tradeSealed');
 const wishlistReconcile = require('./wishlistReconcile');
 const milestones = require('./milestones');
@@ -227,7 +228,7 @@ function createTradePortal({ db, connect = () => require('./salesRepository').op
       c.grader, c.grade, c.market_value, c.list_type, c.is_trade,
       cc.name, cc.printed_name, cc.set_name, cc.number, cc.image_url, cc.game, cc.rarity,
       cc.price_trend, cc.price_normal, cc.price_holofoil, cc.price_reverse_holofoil, cc.price_1st_edition,
-      cc.price_currency, cc.price_source
+      cc.price_currency, cc.price_source, cc.justtcg_prices
       FROM collection c JOIN card_cache cc ON cc.id = c.card_id
       WHERE c.user_id = ? AND c.quantity > 0
       AND (c.list_type = 'wishlist' OR (c.list_type = 'collection' AND c.is_trade = 1))
@@ -238,10 +239,11 @@ function createTradePortal({ db, connect = () => require('./salesRepository').op
   }
 
   async function present(row, valuation) {
+    row = applyConditionPrices(row);
     const isSealed = row.kind === 'sealed';
     const price = isSealed ? (row.market_price_cents == null ? NaN : row.market_price_cents / 100) : Number(resolveCardPrice(row));
     let unitCents = null, priceState = 'unknown';
-    const exact = row.market_value > 0 || (FINISH_COLUMNS[row.printing] && row[FINISH_COLUMNS[row.printing]] > 0);
+    const exact = !row.valuation_estimate && (row.market_value > 0 || (FINISH_COLUMNS[row.printing] && row[FINISH_COLUMNS[row.printing]] > 0));
     if (Number.isFinite(price) && (price > 0 || (isSealed && price === 0))) {
       try {
         unitCents = await valuation.cents(Math.round(price * 100), (isSealed ? row.market_currency : row.price_currency) || 'USD');
@@ -565,7 +567,7 @@ function createTradePortal({ db, connect = () => require('./salesRepository').op
   const copyIds = line => Array.isArray(line.entry_ids) ? line.entry_ids : [line.entry_id];
   const cacheColumns = `cc.name, cc.printed_name, cc.set_name, cc.number, cc.image_url, cc.game,
     cc.price_trend, cc.price_normal, cc.price_holofoil, cc.price_reverse_holofoil, cc.price_1st_edition,
-    cc.price_currency, cc.price_source`;
+    cc.price_currency, cc.price_source, cc.justtcg_prices`;
 
   // Completion is booked in USD because card sales and acquisition basis are USD-only.
   async function completionDraft(userId, requestId, sql = db) {

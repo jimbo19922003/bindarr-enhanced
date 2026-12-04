@@ -6,7 +6,7 @@ const openings = require('../utils/sealedOpening');
 const pokemonProvider = require('../utils/pokemonProvider');
 const { pokemonApiFor } = require('../utils/searchApi');
 const collection = require('./collection');
-const { cardForPull, applyPullPrice, repairUnpricedPulls } = require('../utils/ripValuation');
+const { cardForPull, applyPullPrice, refreshPullPrices } = require('../utils/ripValuation');
 const { validatePrinting } = require('../utils/cardPrintings');
 const conversion = require('../utils/sealedConversion');
 const { createHash } = require('crypto');
@@ -23,7 +23,7 @@ function respondError(res, error, fallback) {
 const likeTerm = value => `%${String(value).replace(/[\\%_]/g, ch => `\\${ch}`)}%`;
 async function pullsFor(userId, ids) {
   const grouped = new Map(); if (!ids.length) return grouped;
-  await repairUnpricedPulls(userId, ids);
+  await refreshPullPrices(userId, ids);
   const rows = await db.all(`SELECT * FROM sealed_pull WHERE user_id = ? AND opening_id IN (${ids.map(() => '?').join(',')}) ORDER BY id`, [userId, ...ids]);
   for (const row of rows) { const list = grouped.get(row.opening_id) || []; list.push(row); grouped.set(row.opening_id, list); }
   return grouped;
@@ -55,9 +55,10 @@ async function resolvePull(user, raw, currency, fillPrice) {
   const pull = openings.normalizePull(raw, currency); pull.filedIds = [];
   try {
     if (pull.collectionId) {
-      const copy = await db.get(`SELECT cc.*, c.card_id, c.printing, c.market_value FROM collection c JOIN card_cache cc ON cc.id = c.card_id WHERE c.id = ? AND c.user_id = ?`, [pull.collectionId, user.id]);
+      const copy = await db.get(`SELECT cc.*, c.card_id, c.printing, c.condition, c.language, c.grader, c.market_value FROM collection c JOIN card_cache cc ON cc.id = c.card_id WHERE c.id = ? AND c.user_id = ?`, [pull.collectionId, user.id]);
       if (!copy) throw new TypeError('Collection card not found');
       if (pull.cardId && pull.cardId !== copy.card_id) throw new TypeError('Card does not match the collection copy');
+      pull.printing = copy.printing;
       openings.fillFromCard(pull, copy); if (fillPrice) await applyPullPrice(pull, copy, currency);
     } else if (pull.cardId) {
       const card = await cardFor(pull.cardId); if (!card) throw new TypeError('Card not found');
@@ -73,7 +74,7 @@ const filedIdsOf = row => String(row?.filed_ids || '').split(',').map(Number).fi
 async function releaseFiled(userId, rows) { await forgetFiled(userId, rows.flatMap(filedIdsOf)); }
 async function insertPull(userId, openingId, pull) {
   const filed = (pull.filedIds || []).filter(id => Number.isSafeInteger(id) && id > 0);
-  await db.run(`INSERT INTO sealed_pull (user_id, opening_id, card_id, collection_id, name, set_name, number, image_url, quantity, current_unit_cents, current_line_cents, opened_unit_cents, opened_line_cents, filed_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [userId, openingId, pull.cardId || null, pull.collectionId, pull.name, pull.setName, pull.number, pull.imageUrl, pull.quantity, pull.currentUnit, pull.currentLine, pull.openedUnit, pull.openedLine, filed.join(',')]);
+  await db.run(`INSERT INTO sealed_pull (user_id, opening_id, card_id, collection_id, name, set_name, number, image_url, quantity, current_unit_cents, current_line_cents, opened_unit_cents, opened_line_cents, filed_ids, current_value_source, printing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [userId, openingId, pull.cardId || null, pull.collectionId, pull.name, pull.setName, pull.number, pull.imageUrl, pull.quantity, pull.currentUnit, pull.currentLine, pull.openedUnit, pull.openedLine, filed.join(','), pull.currentSource, pull.printing]);
 }
 async function catalogSets(lang) {
   const api = await pokemonApiFor(lang);
@@ -228,9 +229,15 @@ router.post('/sealed/openings/:id/pulls', async (req, res) => {
 router.put('/sealed/openings/:id/pulls/:pullId', async (req, res) => {
   try {
     const opening = await db.get('SELECT * FROM sealed_opening WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]); if (!opening) return fail(res, 404, 'Opening not found');
-    const existing = await db.get('SELECT id FROM sealed_pull WHERE id = ? AND opening_id = ? AND user_id = ?', [req.params.pullId, opening.id, req.user.id]); if (!existing) return fail(res, 404, 'Pull not found');
+    const existing = await db.get('SELECT * FROM sealed_pull WHERE id = ? AND opening_id = ? AND user_id = ?', [req.params.pullId, opening.id, req.user.id]); if (!existing) return fail(res, 404, 'Pull not found');
     const pull = await resolvePull(req.user, req.body || {}, opening.currency, false);
-    await db.run(`UPDATE sealed_pull SET card_id = ?, collection_id = ?, name = ?, set_name = ?, number = ?, image_url = ?, quantity = ?, current_unit_cents = ?, current_line_cents = ?, opened_unit_cents = ?, opened_line_cents = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?`, [pull.cardId || null, pull.collectionId, pull.name, pull.setName, pull.number, pull.imageUrl, pull.quantity, pull.currentUnit, pull.currentLine, pull.openedUnit, pull.openedLine, existing.id, req.user.id]);
+    if (pull.cardId === existing.card_id) {
+      if (req.body?.printing == null && !pull.collectionId) pull.printing = existing.printing;
+      if (pull.currentUnit === existing.current_unit_cents && pull.currentLine === existing.current_line_cents) {
+        pull.currentSource = existing.current_value_source;
+      }
+    }
+    await db.run(`UPDATE sealed_pull SET card_id = ?, collection_id = ?, name = ?, set_name = ?, number = ?, image_url = ?, quantity = ?, current_unit_cents = ?, current_line_cents = ?, opened_unit_cents = ?, opened_line_cents = ?, current_value_source = ?, printing = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?`, [pull.cardId || null, pull.collectionId, pull.name, pull.setName, pull.number, pull.imageUrl, pull.quantity, pull.currentUnit, pull.currentLine, pull.openedUnit, pull.openedLine, pull.currentSource, pull.printing, existing.id, req.user.id]);
     res.json({ opening: await presentOwned(req.user.id, opening.id) });
   } catch (error) { respondError(res, error, 'Could not update that pull.'); }
 });

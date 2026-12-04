@@ -2,6 +2,7 @@
 const assert = require('assert');
 const os = require('os');
 const path = require('path');
+const fs = require('fs');
 const http = require('http');
 const express = require('express');
 process.env.DB_PATH = path.join(os.tmpdir(), `bindarr-rip-fx-${process.pid}.db`);
@@ -83,12 +84,33 @@ async function main() {
     assert.strictEqual(stats.body.summary.totalValue, 78.56);
     assert.deepStrictEqual(stats.body.summary.dayChange, { amount: 18.56, since: '2000-01-01', timeZone, incomplete: false });
     assert.strictEqual(stats.body.openingPerformance.reports.find(row => row.currency === 'USD').overall.knownValue, 78.56);
+
+    await db.run("UPDATE card_cache SET price_trend = 60, price_normal = 60 WHERE id = 'tcgdex-en-rip-eur'");
+    const otherStats = await send('GET', '/api/stats', null, other.lastID);
+    assert.deepStrictEqual(otherStats.body.openingPerformance.reports, []);
+    assert.strictEqual((await db.get('SELECT current_unit_cents FROM sealed_pull WHERE id = ?', [euro.id])).current_unit_cents, 6856);
+    const increased = await send('GET', '/api/stats');
+    const increasedReport = increased.body.openingPerformance.reports[0].overall;
+    assert.strictEqual(increasedReport.knownValue, 85);
+    assert.strictEqual(increasedReport.openedValue, 78.56);
+    assert.strictEqual(increasedReport.sinceOpen, 6.44);
+    const liveOpening = await send('GET', `/api/sealed/openings/${opening.id}`);
+    assert.strictEqual(liveOpening.body.opening.pulls.find(pull => pull.id === euro.id).current_value, '75.00');
+    assert.strictEqual(liveOpening.body.opening.pulls.find(pull => pull.id === euro.id).value_at_opening, '68.56');
+    await db.run("UPDATE card_cache SET price_trend = 50, price_normal = 50 WHERE id = 'tcgdex-en-rip-eur'");
+    const decreased = await send('GET', '/api/stats');
+    assert.strictEqual(decreased.body.openingPerformance.reports[0].overall.sinceOpen, -6.06);
+    assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM collection WHERE user_id = ?', [admin.id])).n, 2);
+    await db.run("UPDATE card_cache SET price_trend = 54.85, price_normal = 54.85 WHERE id = 'tcgdex-en-rip-eur'");
+
     await db.run('UPDATE sealed_pull SET current_unit_cents = NULL, opened_unit_cents = NULL WHERE id = ?', [euro.id]);
     const repaired = await send('GET', `/api/sealed/products/${productId}/openings`);
     assert.strictEqual(repaired.body.openings[0].analytics.known_value, '78.56');
     const legacy = await db.get('SELECT current_unit_cents, opened_unit_cents FROM sealed_pull WHERE id = ?', [euro.id]);
     assert.strictEqual(legacy.current_unit_cents, 6856); assert.strictEqual(legacy.opened_unit_cents, null);
-    await db.run('UPDATE sealed_pull SET current_unit_cents = 1234, opened_unit_cents = 1100 WHERE id = ?', [euro.id]);
+    const manualEdit = await send('PUT', `/api/sealed/openings/${opening.id}/pulls/${euro.id}`,
+      { card_id: euro.card_id, collection_id: euro.collection_id, quantity: 1, current_value: '12.34', value_at_opening: '11.00' });
+    assert.strictEqual(manualEdit.status, 200, JSON.stringify(manualEdit.body));
     await send('GET', `/api/sealed/openings/${opening.id}`);
     const manual = await db.get('SELECT current_unit_cents, opened_unit_cents FROM sealed_pull WHERE id = ?', [euro.id]);
     assert.strictEqual(manual.current_unit_cents, 1234); assert.strictEqual(manual.opened_unit_cents, 1100);
@@ -114,6 +136,7 @@ async function main() {
     const finishes = await send('POST', `/api/sealed/lots/${lotId}/openings`, { pulls: [
       { card_id: 'tcgdex-en-rip-eur', quantity: 2, printing: 'Holofoil' },
       { card_id: 'tcgdex-en-rip-eur', quantity: 1, printing: 'Reverse Holofoil' },
+      { name: 'Bulk cards', quantity: 20, line_value: '4.00' },
     ] });
     assert.strictEqual(finishes.status, 201, JSON.stringify(finishes.body));
     const finishPulls = finishes.body.opening.pulls;
@@ -123,6 +146,27 @@ async function main() {
     assert.strictEqual(finishPulls[1].value_at_opening, '68.56');
     const copies = await db.all('SELECT printing FROM collection WHERE user_id = ? ORDER BY id', [admin.id]);
     assert.deepStrictEqual(copies.map(row => row.printing), ['Holofoil', 'Holofoil', 'Reverse Holofoil']);
+
+    // Simulate pre-tracking rows: recover only a genuinely untouched saved quote.
+    await db.run(`UPDATE sealed_pull SET opened_unit_cents = NULL, created_at = '2020-01-01', updated_at = '2020-01-01' WHERE id = ?`, [finishPulls[0].id]);
+    await db.run(`UPDATE sealed_pull SET opened_unit_cents = NULL, created_at = '2020-01-01', updated_at = '2020-01-02' WHERE id = ?`, [finishPulls[1].id]);
+    await db.run('ALTER TABLE sealed_pull DROP COLUMN current_value_source');
+    await db.run('ALTER TABLE sealed_pull DROP COLUMN printing');
+    await db.initDb();
+    const migrated = await db.get('SELECT * FROM sealed_pull WHERE id = ?', [finishPulls[0].id]);
+    assert.strictEqual(migrated.current_value_source, 'market');
+    assert.strictEqual(migrated.printing, 'Holofoil');
+    assert.strictEqual(migrated.opened_unit_cents, 1000);
+    assert.strictEqual((await db.get('SELECT current_value_source FROM sealed_pull WHERE id = ?', [finishPulls[2].id])).current_value_source, 'manual');
+    assert.strictEqual((await db.get('SELECT opened_unit_cents FROM sealed_pull WHERE id = ?', [finishPulls[1].id])).opened_unit_cents, null);
+    await db.run("UPDATE card_cache SET price_holofoil = 12 WHERE id = 'tcgdex-en-rip-eur'");
+    const migratedReport = await send('GET', '/api/stats');
+    assert.strictEqual(migratedReport.body.openingPerformance.reports[0].overall.sinceOpen, 10);
+    assert.strictEqual(migratedReport.body.openingPerformance.reports[0].overall.missingSnapshots, 1);
+    await db.initDb();
+    assert.strictEqual((await db.get('SELECT opened_unit_cents FROM sealed_pull WHERE id = ?', [finishPulls[0].id])).opened_unit_cents, 1000);
+    await db.run("UPDATE card_cache SET price_holofoil = 8 WHERE id = 'tcgdex-en-rip-eur'");
+
     await send('GET', `/api/sealed/products/${productId}/openings`);
     assert.strictEqual((await db.get('SELECT current_unit_cents FROM sealed_pull WHERE id = ?', [finishPulls[1].id])).current_unit_cents, 6856);
     const override = await send('POST', `/api/sealed/lots/${lotId}/openings`, { pulls: [
@@ -131,6 +175,12 @@ async function main() {
     assert.strictEqual(override.status, 201, JSON.stringify(override.body));
     assert.strictEqual(override.body.opening.pulls[0].current_value, '3.00');
     assert.strictEqual(override.body.opening.pulls[0].value_at_opening, '3.00');
+    await db.run("UPDATE card_cache SET price_trend = 100 WHERE id = 'tcgdex-en-rip-eur'");
+    const manualReport = await send('GET', '/api/stats');
+    assert.strictEqual(manualReport.body.openingPerformance.reports[0].overall.knownValue, 152);
+    assert.strictEqual((await db.get('SELECT current_line_cents FROM sealed_pull WHERE id = ?', [finishPulls[2].id])).current_line_cents, 400);
+    assert.strictEqual((await db.get('SELECT current_unit_cents FROM sealed_pull WHERE id = ?', [override.body.opening.pulls[0].id])).current_unit_cents, 300);
+    await db.run("UPDATE card_cache SET price_trend = 54.85 WHERE id = 'tcgdex-en-rip-eur'");
     assert.strictEqual((await send('DELETE', `/api/sealed/openings/${override.body.opening.id}`)).status, 200);
     const gift = await send('POST', '/api/collection', { card_id: 'tcgdex-en-rip-usd', purchase_price: 0, zero_cost_confirmed: true });
     assert.strictEqual(gift.status, 200, JSON.stringify(gift.body));
@@ -168,4 +218,10 @@ async function main() {
   } finally { await new Promise(resolve => server.close(resolve)); }
   console.log('sealedOpening.test.js: all assertions passed');
 }
-main().then(() => process.exit(0)).catch(error => { console.error(error); process.exit(1); });
+async function cleanup() {
+  await new Promise((resolve, reject) => db.dbConnection.close(error => error ? reject(error) : resolve()));
+  for (const suffix of ['', '-wal', '-shm']) {
+    try { fs.unlinkSync(process.env.DB_PATH + suffix); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+}
+main().then(async () => { await cleanup(); process.exit(0); }, async error => { console.error(error); await cleanup(); process.exit(1); });

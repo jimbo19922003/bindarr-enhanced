@@ -11,9 +11,11 @@ const PRICE_SWEEP_ORDER = [
   'pokemontcgapi',
   'tcgcsv',
   'carddex',
+  'justtcg',
+  'sealed',
 ];
 
-const SECRET_ENV = ['CARDDEX_API_KEY', 'POKEWALLET_API_KEY', 'POKEMONTCGAPI_KEY', 'POKEMON_TCG_API_KEY'];
+const SECRET_ENV = ['CARDDEX_API_KEY', 'POKEWALLET_API_KEY', 'POKEMONTCGAPI_KEY', 'POKEMON_TCG_API_KEY', 'JUSTTCG_API_KEY'];
 
 function safeErrorMessage(err) {
   let message = err && err.message ? String(err.message) : 'price sweep failed';

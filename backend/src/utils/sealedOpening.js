@@ -64,6 +64,7 @@ function normalizePull(body, currency) {
     quantity,
     currentUnit,
     currentLine,
+    currentSource: currentUnit == null && currentLine == null && (input.card_id || collectionId) ? 'market' : 'manual',
     openedUnit,
     openedLine,
     currentBlank: currentUnit == null && currentLine == null,

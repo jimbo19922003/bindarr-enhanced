@@ -48,7 +48,7 @@ async function currentPortfolio(userId, game, valuation, database = db) {
   const raw = await cardRows(userId, game, database);
   const cards = [];
   const uniqueCardIds = new Set();
-  let cardValueCents = 0, cardSpentCents = 0, totalCards = 0;
+  let cardValueCents = 0, cardSpentCents = 0, totalCards = 0, conditionPricedCards = 0, conditionFallbackCards = 0;
   const byGame = {};
   for (const source of raw) {
     const card = await valuation.card(source);
@@ -56,6 +56,8 @@ async function currentPortfolio(userId, game, valuation, database = db) {
     const quantity = source.quantity || 1;
     const unitCents = Math.round(card.price_trend * 100);
     totalCards += quantity;
+    if (card.price_source === 'justtcg') conditionPricedCards += quantity;
+    else if (card.price_trend > 0 && !(source.market_value > 0) && (!source.grader || source.grader === 'Raw')) conditionFallbackCards += quantity;
     cardValueCents += quantity * unitCents;
     cardSpentCents += quantity * Math.round(card.purchase_price * 100);
     if (!Number.isSafeInteger(cardValueCents) || !Number.isSafeInteger(cardSpentCents)) throw new RangeError('Portfolio value is too large');
@@ -69,7 +71,7 @@ async function currentPortfolio(userId, game, valuation, database = db) {
     uniqueCardIds.add(source.card_id);
   }
   const sealed = await sealedData(userId, game, valuation, database);
-  return { cards, totalCards, uniqueCardIds, cardValue: cardValueCents / 100,
+  return { cards, totalCards, conditionPricedCards, conditionFallbackCards, uniqueCardIds, cardValue: cardValueCents / 100,
     totalValue: round(cardValueCents / 100 + sealed.holdings.marketValue),
     totalSpent: round(cardSpentCents / 100 + sealed.spent), sealed,
     byGame: Object.fromEntries(Object.entries(byGame).map(([key, value]) => [key, { ...value, value: round(value.value) }])) };

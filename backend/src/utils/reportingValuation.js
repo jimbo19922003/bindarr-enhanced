@@ -1,5 +1,6 @@
 'use strict';
 const { resolveCardPrice } = require('./priceHelpers');
+const { applyConditionPrices } = require('./justtcgValuation');
 const fx = require('./currencyConversion');
 const SUPPORTED = new Set(['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY']);
 const PRICE_FIELDS = ['price_trend', 'price_normal', 'price_holofoil', 'price_reverse_holofoil', 'price_1st_edition'];
@@ -33,6 +34,7 @@ function createReportingValuation(target = 'USD') {
     return (await cents(Math.round(value * 100), source)) / 100;
   }
   async function card(row) {
+    row = applyConditionPrices(row);
     const source = row.price_currency || 'USD';
     const quote = { currency: source, price: resolveCardPrice(row), source: row.price_source || null };
     const normalized = { ...row, source_quote: quote, price_currency: target };

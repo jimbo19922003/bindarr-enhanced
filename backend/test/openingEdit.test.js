@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('assert'), os = require('os'), path = require('path'), http = require('http');
+const fs = require('fs');
 process.env.DB_PATH = path.join(os.tmpdir(), `bindarr-edit-${process.pid}.db`);
 process.env.DEFAULT_ADMIN_PASSWORD = 'test-admin-password';
 const db = require('../src/db');
@@ -73,7 +74,32 @@ async function main() {
     assert.strictEqual(newPull.current_value, '15.00');
     const newCopies = await db.all(`SELECT printing FROM collection WHERE id IN (${(await db.get('SELECT filed_ids FROM sealed_pull WHERE id = ?', [newPull.id])).filed_ids})`);
     assert.deepStrictEqual(newCopies.map(row => row.printing), ['Holofoil', 'Holofoil']);
+
+    const resize = bodyFor(added.body.opening, 'edit-market-quantity-0009');
+    resize.pulls.find(pull => pull.id === newPull.id).quantity = 3;
+    const resized = await send('PUT', url, resize);
+    assert.strictEqual(resized.status, 200, JSON.stringify(resized.body));
+    assert.strictEqual((await db.get('SELECT current_value_source FROM sealed_pull WHERE id = ?', [newPull.id])).current_value_source, 'market');
+    await db.run("UPDATE card_cache SET price_holofoil = 16 WHERE id = 'tcgdex-en-edit-eur'");
+    // Keep the original finish even if the collection link is later removed.
+    await db.run('UPDATE sealed_pull SET collection_id = NULL WHERE id = ?', [newPull.id]);
+    const repriced = (await send('GET', `/api/sealed/openings/${opening.id}`)).body.opening;
+    assert.strictEqual(repriced.pulls.find(pull => pull.id === newPull.id).current_value, '20.00');
+    assert.strictEqual(repriced.pulls.find(pull => pull.id === newPull.id).value_at_opening, '15.00');
+    const manual = bodyFor(repriced, 'edit-manual-price-0010');
+    manual.pulls.find(pull => pull.id === newPull.id).current_value = '4.00';
+    assert.strictEqual((await send('PUT', url, manual)).status, 200);
+    await db.run("UPDATE card_cache SET price_holofoil = 24 WHERE id = 'tcgdex-en-edit-eur'");
+    const fixed = (await send('GET', `/api/sealed/openings/${opening.id}`)).body.opening.pulls.find(pull => pull.id === newPull.id);
+    assert.strictEqual(fixed.current_value, '4.00');
+    assert.strictEqual(fixed.value_at_opening, '15.00');
   } finally { await new Promise(resolve => server.close(resolve)); }
   console.log('openingEdit.test.js: all assertions passed');
 }
-main().then(() => process.exit(0)).catch(error => { console.error(error); process.exit(1); });
+async function cleanup() {
+  await new Promise((resolve, reject) => db.dbConnection.close(error => error ? reject(error) : resolve()));
+  for (const suffix of ['', '-wal', '-shm']) {
+    try { fs.unlinkSync(process.env.DB_PATH + suffix); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+}
+main().then(async () => { await cleanup(); process.exit(0); }, async error => { console.error(error); await cleanup(); process.exit(1); });

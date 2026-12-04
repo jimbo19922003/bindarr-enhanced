@@ -129,6 +129,8 @@ router.get('/export', async (req, res) => {
         cc.price_holofoil,
         cc.price_reverse_holofoil,
         cc.price_1st_edition,
+        cc.justtcg_prices,
+        cc.price_currency,
         l.name as location_name,
         l.type as location_type,
         cp.idx as compartment_idx,
@@ -148,7 +150,7 @@ router.get('/export', async (req, res) => {
     // price_trend is destructured OUT along with the per-printing columns: the CSV
     // strategies read `item.price_trend || item.market_price`, so leaving it in
     // would win over the resolved number and export the raw price anyway.
-    const rows = raw.map(({ price_trend, price_normal, price_holofoil, price_reverse_holofoil, price_1st_edition, ...keep }) => ({
+    const rows = raw.map(row => require('../utils/justtcgValuation').applyConditionPrices(row)).map(({ price_trend, price_normal, price_holofoil, price_reverse_holofoil, price_1st_edition, justtcg_prices: _quotes, ...keep }) => ({
       ...keep,
       market_price: resolveCardPrice({ price_trend, price_normal, price_holofoil, price_reverse_holofoil, price_1st_edition, ...keep }),
       // The two sub-location columns the exporters read. They used to be selected

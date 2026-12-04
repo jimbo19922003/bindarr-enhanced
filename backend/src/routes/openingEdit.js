@@ -142,8 +142,10 @@ router.put('/sealed/openings/:id/edit', async (req, res) => {
         }
       }
       if (delta || row.current_unit_cents !== pull.currentUnit || row.current_line_cents !== pull.currentLine || (!row.card_id && row.name !== pull.name)) {
-        await tx.run(`UPDATE sealed_pull SET name = ?, quantity = ?, current_unit_cents = ?, current_line_cents = ?, opened_line_cents = ?, collection_id = ?, filed_ids = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?`,
-          [row.card_id ? row.name : pull.name, pull.quantity, pull.currentUnit, pull.currentLine, resizeOpeningLine(row,pull.quantity), collectionId, filed.join(','), row.id, userId]);
+        const source = row.current_unit_cents === pull.currentUnit && row.current_line_cents === pull.currentLine
+          ? row.current_value_source : pull.currentSource;
+        await tx.run(`UPDATE sealed_pull SET name = ?, quantity = ?, current_unit_cents = ?, current_line_cents = ?, opened_line_cents = ?, collection_id = ?, filed_ids = ?, current_value_source = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?`,
+          [row.card_id ? row.name : pull.name, pull.quantity, pull.currentUnit, pull.currentLine, resizeOpeningLine(row,pull.quantity), collectionId, filed.join(','), source, row.id, userId]);
       }
     }
     for (const row of stored) if (!seen.has(row.id)) {
@@ -161,8 +163,8 @@ router.put('/sealed/openings/:id/edit', async (req, res) => {
         for (let i = 0; i < pull.quantity; i++) filed.push(await copyCard(tx, userId, { ...cards.get(pull.cardId), printing: pull.printing }));
         changes.addedCopies += filed.length;
       }
-      await tx.run(`INSERT INTO sealed_pull (user_id, opening_id, card_id, collection_id, name, set_name, number, image_url, quantity, current_unit_cents, current_line_cents, opened_unit_cents, opened_line_cents, filed_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [userId, current.id, pull.cardId || null, filed[0] || null, pull.name, pull.setName, pull.number, pull.imageUrl, pull.quantity, pull.currentUnit, pull.currentLine, pull.openedUnit, pull.openedLine, filed.join(',')]); changes.newPulls++;
+      await tx.run(`INSERT INTO sealed_pull (user_id, opening_id, card_id, collection_id, name, set_name, number, image_url, quantity, current_unit_cents, current_line_cents, opened_unit_cents, opened_line_cents, filed_ids, current_value_source, printing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [userId, current.id, pull.cardId || null, filed[0] || null, pull.name, pull.setName, pull.number, pull.imageUrl, pull.quantity, pull.currentUnit, pull.currentLine, pull.openedUnit, pull.openedLine, filed.join(','), pull.currentSource, pull.printing]); changes.newPulls++;
     }
     if (notes !== current.notes || openedAt !== current.opened_at || complete !== current.entry_complete) await tx.run(`UPDATE sealed_opening SET notes = ?, opened_at = ?, entry_complete = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?`, [notes, openedAt, complete, current.id, userId]);
     const result = { opening: opening.presentOpening(await tx.get('SELECT * FROM sealed_opening WHERE id = ? AND user_id = ?', [current.id, userId]), await tx.all('SELECT * FROM sealed_pull WHERE opening_id = ? AND user_id = ? ORDER BY id', [current.id, userId])), changes };

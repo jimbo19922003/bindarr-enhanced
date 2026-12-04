@@ -549,6 +549,16 @@ async function initDb() {
   if (!appSettingsCols.some(c => c.name === 'price_refresh_days')) {
     await run(`ALTER TABLE app_settings ADD COLUMN price_refresh_days INTEGER NOT NULL DEFAULT 1`);
   }
+  if (!appSettingsCols.some(c => c.name === 'justtcg_api_key')) {
+    await run(`ALTER TABLE app_settings ADD COLUMN justtcg_api_key TEXT NOT NULL DEFAULT ''`);
+  }
+  await run(`CREATE TABLE IF NOT EXISTS justtcg_request (created_at INTEGER NOT NULL)`);
+  await run(`CREATE INDEX IF NOT EXISTS idx_justtcg_request_at ON justtcg_request(created_at)`);
+  await run(`CREATE TABLE IF NOT EXISTS justtcg_budget (id INTEGER PRIMARY KEY CHECK(id = 1), paused_until INTEGER)`);
+  await run(`INSERT OR IGNORE INTO justtcg_budget (id) VALUES (1)`);
+  await run(`CREATE TABLE IF NOT EXISTS justtcg_attempt (
+    card_id TEXT PRIMARY KEY REFERENCES card_cache(id) ON DELETE CASCADE,
+    attempted_at INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL, status TEXT NOT NULL)`);
   if (!appSettingsCols.some(c => c.name === 'portfolio_time_zone')) {
     await run(`ALTER TABLE app_settings ADD COLUMN portfolio_time_zone TEXT`);
   }
@@ -696,6 +706,9 @@ async function initDb() {
   // what the user OWNS), and `printed_name` holds the localized name — `name`
   // stays English so search, deck lists and marketplace links keep working.
   const cardCacheCols = await all(`PRAGMA table_info(card_cache)`);
+  if (!cardCacheCols.some(c => c.name === 'justtcg_prices')) {
+    await run(`ALTER TABLE card_cache ADD COLUMN justtcg_prices TEXT`);
+  }
   if (!cardCacheCols.some(c => c.name === 'available_printings')) {
     await run(`ALTER TABLE card_cache ADD COLUMN available_printings TEXT`);
   }
@@ -1071,6 +1084,9 @@ async function initDb() {
     )
   `);
   await run(`CREATE INDEX IF NOT EXISTS idx_sealed_lot_user ON sealed_lot(user_id, product_id)`);
+  await run(`CREATE TABLE IF NOT EXISTS sealed_price_attempt (
+    product_id INTEGER PRIMARY KEY REFERENCES sealed_product(id) ON DELETE CASCADE,
+    attempted_at INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL)`);
 
   // One row is one physical unit opened from a lot. The cost is the share of
   // that lot allocated at opening time and does not change when quotes do.
@@ -1143,6 +1159,8 @@ async function initDb() {
       quantity INTEGER NOT NULL,
       current_unit_cents INTEGER,
       current_line_cents INTEGER,
+      current_value_source TEXT NOT NULL DEFAULT 'manual',
+      printing TEXT NOT NULL DEFAULT 'Normal',
       opened_unit_cents INTEGER,
       opened_line_cents INTEGER,
       filed_ids TEXT NOT NULL DEFAULT '',
@@ -1152,6 +1170,24 @@ async function initDb() {
   `);
   await run(`CREATE INDEX IF NOT EXISTS idx_sealed_pull_opening ON sealed_pull(opening_id, id)`);
   const pullCols = await all(`PRAGMA table_info(sealed_pull)`);
+  if (!pullCols.some(column => column.name === 'current_value_source')) {
+    await run(`ALTER TABLE sealed_pull ADD COLUMN current_value_source TEXT NOT NULL DEFAULT 'manual'`);
+    // Legacy catalog-linked unit values were auto-filled; bulk totals stay manual.
+    await run(`UPDATE sealed_pull SET current_value_source = 'market'
+      WHERE card_id IS NOT NULL AND card_id != '' AND current_line_cents IS NULL`);
+    // An untouched legacy entry still holds its original auto-filled quote.
+    // Recover that saved baseline, never a quote fetched after it was recorded.
+    await run(`UPDATE sealed_pull SET opened_unit_cents = current_unit_cents
+      WHERE current_value_source = 'market' AND current_unit_cents IS NOT NULL
+        AND opened_unit_cents IS NULL AND opened_line_cents IS NULL
+        AND created_at = updated_at`);
+  }
+  if (!pullCols.some(column => column.name === 'printing')) {
+    await run(`ALTER TABLE sealed_pull ADD COLUMN printing TEXT NOT NULL DEFAULT 'Normal'`);
+    await run(`UPDATE sealed_pull SET printing = COALESCE(
+      (SELECT c.printing FROM collection c WHERE c.id = sealed_pull.collection_id
+        AND c.user_id = sealed_pull.user_id AND c.card_id = sealed_pull.card_id), 'Normal')`);
+  }
   if (!pullCols.some(column => column.name === 'filed_ids')) {
     await run(`ALTER TABLE sealed_pull ADD COLUMN filed_ids TEXT NOT NULL DEFAULT ''`);
   }

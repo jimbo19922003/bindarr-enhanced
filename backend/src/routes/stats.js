@@ -7,11 +7,13 @@ const { createReportingValuation } = require('../utils/reportingValuation');
 const { currentPortfolio } = require('../utils/currentPortfolio');
 const { createDashboardSetTotals, setKey } = require('../utils/dashboardSetTotals');
 const { readSetCompletion } = require('../utils/setCompletion');
+const { refreshPullPrices } = require('../utils/ripValuation');
 const router = express.Router();
 const round = n => Number(n.toFixed(2));
 
 async function openingPerformanceFor(userId, game) {
   if (game && game !== 'pokemon') return summarizePerformance([]);
+  await refreshPullPrices(userId);
   const rows = await db.all(`SELECT o.id AS opening_id, o.product_id, o.quantity AS units, o.cost_cents, o.currency,
     o.entry_complete, p.set_name, p.product_type, source.product_type AS source_type, sp.quantity AS pull_quantity,
     sp.current_unit_cents, sp.current_line_cents, sp.opened_unit_cents, sp.opened_line_cents
@@ -116,7 +118,8 @@ router.get('/stats', async (req, res) => {
       extraCopiesValue: extraCopiesValueCents / 100,
       mintRate: portfolio.totalCards ? round(nearMintCount / portfolio.totalCards * 100) : 0,
       vintageRatio: portfolio.totalCards ? round(vintageCount / portfolio.totalCards * 100) : 0,
-      unpricedCards, ...metadata, dayChange, change7d: change(value7dAgo, valueNowFor7d), change30d: change(value30dAgo, valueNowFor30d),
+      unpricedCards, conditionPricedCards: portfolio.conditionPricedCards, conditionFallbackCards: portfolio.conditionFallbackCards,
+      ...metadata, dayChange, change7d: change(value7dAgo, valueNowFor7d), change30d: change(value30dAgo, valueNowFor30d),
       change1y: unavailable(), change5y: unavailable(), sealed: portfolio.sealed.holdings },
       types: Object.entries(types).map(([name, value]) => ({ name, value })),
       rarities: Object.entries(rarities).map(([name, value]) => ({ name, value })),
@@ -130,7 +133,7 @@ router.get('/stats', async (req, res) => {
           } else {
             const existing = byCardId.get(cardId);
             existing.quantity = (existing.quantity || 1) + (row.quantity || 1);
-            existing.totalValue = existing.price_trend * existing.quantity;
+            existing.totalValue += row.price_trend * (row.quantity || 1);
           }
         }
         return [...byCardId.values()].sort((a, b) => b.totalValue - a.totalValue).slice(0, 6);

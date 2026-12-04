@@ -33,6 +33,8 @@ const PRICE_SWEEPS = {
   pokemontcgapi: () => require('./pokemontcgapi').updateCollectionPrices(),
   tcgcsv: () => require('./tcgcsvApi').updateCollectionPrices(false, 'owned', true),
   carddex: () => require('./pokemonPrices').getPokemonPrices().sweep(),
+  justtcg: () => require('./justtcgApi').getJusttcgApi().sweep(),
+  sealed: () => require('./utils/sealedPriceRefresh').getSealedPriceRefresh().sweep(),
 };
 
 function runPriceSweeps() {

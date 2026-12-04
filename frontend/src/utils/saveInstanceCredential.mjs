@@ -1,4 +1,4 @@
-const providers=new Set(['carddex','pokewallet']);
+const providers=new Set(['carddex','pokewallet','justtcg']);
 export async function saveInstanceCredential(provider,value,request=(...args)=>globalThis.fetch(...args)){
  if(!providers.has(provider))throw new Error('Unsupported provider');
  const key=typeof value==='string'?value.trim():'';
@@ -12,5 +12,5 @@ export async function saveInstanceCredential(provider,value,request=(...args)=>g
  if(!checked.ok)throw new Error('Save may have succeeded, but status verification failed.');
  const status=await checked.json();
  if(status.savedKeyPresent!==true||status.keySource!=='database')throw new Error('Save may have succeeded, but database persistence could not be verified.');
- return {configured:true,savedKeyPresent:true,keySource:'database'};
+ return {configured:true,savedKeyPresent:true,keySource:'database',...(status.limits?{limits:status.limits}:{})};
 }

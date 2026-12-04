@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../db');
 const { resolveCardPrice, parseCardRow } = require('../utils/priceHelpers');
 const { compartmentLabel } = require('../utils/compartmentSort');
+const { createReportingValuation } = require('../utils/reportingValuation');
 
 const router = express.Router();
 
@@ -37,10 +38,11 @@ router.get('/:share_token/containers/:id', async (req, res) => {
     // no ROI — plus the placement columns the layout is drawn from.
     const rows = await db.all(`
       SELECT c.id AS entry_id, c.card_id, c.compartment_id, c.position, c.quantity, c.condition,
-             c.printing, c.language, c.favorite, c.is_trade, c.market_value,
+             c.printing, c.language, c.favorite, c.is_trade, c.market_value, c.grader,
              cc.name, cc.printed_name, cc.supertype, cc.subtypes, cc.types, cc.rarity,
              cc.set_id, cc.set_name, cc.number, cc.image_url, cc.game, cc.cmc, cc.color_identity,
-             cc.price_trend, cc.price_normal, cc.price_holofoil, cc.price_reverse_holofoil, cc.price_1st_edition
+             cc.price_trend, cc.price_normal, cc.price_holofoil, cc.price_reverse_holofoil, cc.price_1st_edition,
+             cc.justtcg_prices, cc.price_currency, cc.price_source, cc.price_as_of
       FROM collection c
       JOIN card_cache cc ON c.card_id = cc.id
       WHERE c.location_id = ? AND c.user_id = ? AND c.list_type = 'collection'
@@ -100,6 +102,7 @@ router.get('/:share_token', async (req, res) => {
         -- resolveCardPrice prefers. Without it a shared collection prices every
         -- slab as if it were raw, and its total disagrees with the owner's.
         c.market_value,
+        c.grader,
         cc.name,
         -- The name as printed on a non-English card, so a shared Japanese
         -- collection reads the way the cards actually look.
@@ -119,6 +122,10 @@ router.get('/:share_token', async (req, res) => {
         cc.price_holofoil,
         cc.price_reverse_holofoil,
         cc.price_1st_edition,
+        cc.justtcg_prices,
+        cc.price_currency,
+        cc.price_source,
+        cc.price_as_of,
         l.name AS location_name
       FROM collection c
       JOIN card_cache cc ON c.card_id = cc.id
@@ -150,9 +157,10 @@ router.get('/:share_token', async (req, res) => {
     const rarityCounts = {};
     const setCounts = {};
 
-    formatted.forEach(row => {
+    const valuation = createReportingValuation('USD');
+    for (const row of formatted) {
       const qty = row.quantity || 1;
-      const price = row.price_trend || 0;
+      const price = await valuation.money(row.price_trend || 0, row.price_currency || 'USD');
 
       totalCards += qty;
       totalValue += qty * price;
@@ -172,7 +180,7 @@ router.get('/:share_token', async (req, res) => {
       }
       setCounts[row.set_id].count += qty;
       setCounts[row.set_id].value += qty * price;
-    });
+    }
 
     res.json({
       owner: owner.username,
@@ -197,6 +205,7 @@ router.get('/:share_token', async (req, res) => {
 
   } catch (error) {
     console.error(error);
+    if (error.code === 'VALUATION_FX_UNAVAILABLE') return res.status(503).json({ error: 'Exchange rates unavailable for shared totals', code: error.code });
     res.status(500).json({ error: 'Failed to retrieve shared collection' });
   }
 });

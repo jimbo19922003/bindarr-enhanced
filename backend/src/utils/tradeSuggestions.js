@@ -7,6 +7,7 @@
 
 const { resolveCardPrice } = require('./priceHelpers');
 const { conditionRank } = require('./wishlistReconcile');
+const { applyConditionPrices } = require('./justtcgValuation');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
@@ -14,7 +15,7 @@ async function suggestions(sql, userId) {
   const rows = await sql.all(`SELECT c.id, c.card_id, c.quantity, c.condition, c.printing, c.language, c.grader, c.grade,
       c.is_trade, c.favorite, c.location_id, c.market_value,
       cc.name, cc.set_name, cc.number, cc.image_url, cc.game, cc.rarity,
-      cc.price_trend, cc.price_normal, cc.price_holofoil, cc.price_reverse_holofoil, cc.price_1st_edition, cc.price_currency
+      cc.price_trend, cc.price_normal, cc.price_holofoil, cc.price_reverse_holofoil, cc.price_1st_edition, cc.price_currency, cc.justtcg_prices
     FROM collection c JOIN card_cache cc ON cc.id = c.card_id
     WHERE c.user_id = ? AND c.list_type = 'collection' AND c.quantity > 0`, [userId]);
   const deckRows = await sql.all(`SELECT dc.card_id, SUM(dc.quantity) AS quantity FROM deck_cards dc
@@ -22,7 +23,8 @@ async function suggestions(sql, userId) {
   const deckNeed = new Map(deckRows.map(row => [row.card_id, Number(row.quantity) || 0]));
 
   const byCard = new Map();
-  for (const row of rows) {
+  for (const source of rows) {
+    const row = applyConditionPrices(source);
     const key = JSON.stringify([row.printing || 'Normal', row.language || 'English', row.grader || 'Raw', row.grade ?? null]);
     const groups = byCard.get(row.card_id) || new Map();
     const group = groups.get(key) || [];

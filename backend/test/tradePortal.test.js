@@ -40,6 +40,7 @@ async function fixture(t) {
       market_price_cents INTEGER, market_currency TEXT, archived_at TEXT);
     CREATE TABLE sealed_lot(id INTEGER PRIMARY KEY, user_id INTEGER, product_id INTEGER, quantity INTEGER, remaining_quantity INTEGER,
       total_cost_cents INTEGER, remaining_cost_cents INTEGER, currency TEXT, archived_at TEXT, updated_at TEXT, purchased_at TEXT, notes TEXT);`);
+  await db.run('ALTER TABLE card_cache ADD COLUMN justtcg_prices TEXT');
   for (let pass = 0; pass < 2; pass++) await prepare(db);
   let notifications = 0, notificationFails = false, fxFails = false;
   const service = createTradePortal({ db, connect: () => openConnection(file),

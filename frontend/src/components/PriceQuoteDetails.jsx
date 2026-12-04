@@ -11,6 +11,8 @@ export default function PriceQuoteDetails({ card, printing }) {
   return (
     <small style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.65rem', lineHeight: 1.4 }}>
       {source ? t('inspector.priceVia', { source: source.name, currency: source.currency }) : t('pricing.cachedQuote')}
+      {card.price_source === 'justtcg' ? ` · ${card.condition} · ${t(card.valuation_basis === '7d-daily-median' ? 'pricing.median7d' : 'pricing.currentCondition')}` : ''}
+      {card.valuation_estimate ? ` · ${t('pricing.conditionFallback')}` : ''}
       {printing ? ` · ${printing}` : ''}
       {printing && card.game === 'pokemon' && exactPrintingPrice(card, printing) == null ? ` · ${t('pricing.finishEstimate')}` : ''}
       {' · '}{Number.isFinite(asOf)

@@ -10,8 +10,11 @@ function parseSqliteUtc(str) {
   return /Z$|[+-]\d\d:\d\d$/.test(str) ? new Date(str) : new Date(str.replace(' ', 'T') + 'Z');
 }
 
+const { applyConditionPrices } = require('./justtcgValuation');
+
 function resolveCardPrice(card) {
   if (!card) return 0;
+  card = applyConditionPrices(card);
   // A value set on the copy wins over every provider price. It is either what the
   // owner typed or what a graded-price provider returned for this exact slab, and
   // both know something card_cache cannot: a PSA 10 is worth a multiple of the raw
@@ -42,6 +45,7 @@ function resolveCardPrice(card) {
 // Pokémon row) become []. Returns a shallow copy; the raw row is untouched.
 function parseCardRow(row) {
   if (!row) return row;
+  row = applyConditionPrices(row);
   return {
     ...row,
     subtypes: JSON.parse(row.subtypes || '[]'),

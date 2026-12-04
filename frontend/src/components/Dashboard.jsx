@@ -201,6 +201,7 @@ function Dashboard({ statsTrigger, onNavigate, onNavigateToSet, setSelectedLocat
             </div> : <div>{summary.dayChange?.unavailable ? t('dash.dayChangeFxUnavailable') : t('dash.dayChangeUnavailable')}</div>}
             {summary.sealed && summary.sealed.remainingUnits > 0 && (summary.sealed.marketValue > 0 || summary.sealed.valuationComplete) && <div>{t('dash.sealedIncluded', { value: `${currencySymbol()}${money(summary.sealed.marketValue)}` })}</div>}
             {summary.sealed && summary.sealed.unpricedUnits > 0 && <div className="summary-pricing-warning">{t('dash.sealedUnpriced', { count: summary.sealed.unpricedUnits })}</div>}
+            {(summary.conditionPricedCards > 0 || summary.conditionFallbackCards > 0) && <div>{t('pricing.coverage', { matched: summary.conditionPricedCards || 0, fallback: summary.conditionFallbackCards || 0 })}</div>}
           </div>
         </div>
 

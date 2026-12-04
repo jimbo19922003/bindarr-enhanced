@@ -714,6 +714,7 @@ router.get('/collection', async (req, res) => {
         cc.price_reverse_holofoil,
         cc.price_1st_edition,
         cc.price_currency,
+        cc.justtcg_prices,
         cc.price_source,
         cc.price_as_of,
         cc.price_fetched_at,

@@ -3,7 +3,8 @@ const assert = require('assert');
 const { PRICE_SWEEP_ORDER, runSequential, safeErrorMessage } = require('../src/utils/priceSweep');
 
 async function main() {
-  assert.strictEqual(PRICE_SWEEP_ORDER[PRICE_SWEEP_ORDER.length - 1], 'carddex');
+  assert.ok(PRICE_SWEEP_ORDER.indexOf('justtcg') > PRICE_SWEEP_ORDER.indexOf('carddex'));
+  assert.ok(PRICE_SWEEP_ORDER.includes('sealed'));
   assert.ok(!PRICE_SWEEP_ORDER.includes('pokewallet'), 'PokéWallet is invoked per card after CardDex');
 
   const order = [];
@@ -34,6 +35,9 @@ async function main() {
   assert.ok(!hidden.includes('SHOULD_NOT_LEAK'));
   assert.ok(hidden.includes('[redacted]'));
   delete process.env.POKEWALLET_API_KEY;
+  process.env.JUSTTCG_API_KEY = 'test-justtcg-not-for-logs';
+  assert.ok(!safeErrorMessage(new Error(process.env.JUSTTCG_API_KEY)).includes(process.env.JUSTTCG_API_KEY));
+  delete process.env.JUSTTCG_API_KEY;
 
   console.log('priceSweepOrder.test.js: all assertions passed');
 }

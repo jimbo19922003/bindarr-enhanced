@@ -521,7 +521,8 @@ the quote source, source date, and any missing-finish estimate. Source dates
 that predate this bookkeeping remain explicitly unknown until refreshed.
 Collection and portfolio values still use exact-finish prices when available,
 then a labelled general estimate; copy-specific/manual valuations take precedence.
-These are raw-card references, not condition-specific or graded appraisals.
+Without optional JustTCG pricing (below), these are general raw-card references,
+not condition-specific or graded appraisals.
 Manual rip values and opening-time snapshots are not rewritten by price refreshes.
 
 Existing positive quotes and their original source dates are retained when
@@ -556,6 +557,69 @@ Anything uncertain is listed for confirmation and does not change a price.
 Requests stay inside the key's hourly and daily allowance, and one pass
 asks for at most 25 cards. An admin can save the key in Admin or Settings;
 a saved key is used instead of `POKEWALLET_API_KEY`.
+
+### JustTCG condition-aware pricing
+
+The current TCGCSV feed has prices by printing, **not by condition**: it does not
+publish the SKU-level data needed to distinguish NM, LP, MP, HP, and damaged
+copies ([TCGCSV coverage](https://tcgcsv.com/)). Averaging this feed with other
+copies of the same TCGplayer data cannot correct that limitation.
+
+Optional [JustTCG](https://justtcg.com/docs/api/cards) pricing matches the exact
+condition, printing, and language of owned raw cards. Configure **Settings → API
+keys → JustTCG**, or set `JUSTTCG_API_KEY` on the server and restart. A saved key
+takes precedence; keys are never sent to the browser. The saved key is stored
+unencrypted in SQLite, like the other instance credentials. A successful save
+verifies persistence, not acceptance by JustTCG. The free plan is personal and
+non-commercial; check [pricing and licensing](https://justtcg.com/pricing).
+
+The hourly scheduler refreshes cached variants after the other card providers,
+using the card-price interval in Admin (0 disables automatic JustTCG refresh).
+It fetches only cards with owned raw copies needing automatic values, deduplicated
+across owners and conditions. Matching uses a known TCGplayer product ID, or a
+Scryfall ID for Magic, never a guessed name match. General reference prices stay
+separate, so later refreshes by another provider do not erase condition quotes.
+Manual copy/slab values retain priority; raw quotes do not appraise graded cards.
+
+Free-tier protection is persisted across restarts: **20 cards/request**, at most
+**10 requests/minute**, a conservative **30 requests per UTC day**, and **1,000
+requests per rolling 31 days**. The rolling cap avoids guessing the account's
+monthly reset date. At most five batches run per hourly tick. Large collections
+rotate oldest-first: at most 600 distinct cards/day fit this budget, not an
+unlimited daily full-collection refresh. Failed requests consume the same budget.
+For example, 866 distinct eligible cards need at least 44 requests of up to 20 cards:
+the remainder rolls into later UTC days and stays in the queue across restarts.
+Roughly 1.5 days per collection is a capacity estimate, not a deadline: actual
+timing depends on uptime, the configured interval, other owners' cards, failures,
+batch fill, and upstream limits. Only cards with a supported exact identifier
+can be requested; an available response does not guarantee a fresh matching
+condition quote.
+429 cooldowns are persisted, with `Retry-After` honored; authentication failures
+pause requests for a day. Usage is shown alongside the key input. These counters
+only know this installation's requests; a key shared with another application
+can exhaust its upstream allowance sooner.
+
+Fresh matching variants use the median of the latest quote from each UTC day
+over seven days when at least three days are available. Otherwise they use the
+current condition quote. This is a quote-history estimate, not a median of
+individual completed sales. Expired, unpriced, ambiguous, or older-than-48-hour
+variants fall back to the existing general quote, labelled as an estimate.
+The dashboard shows condition-priced versus general-reference card counts.
+Prices retain their correct currency, including when a USD condition quote
+replaces an EUR general reference in a reporting calculation.
+
+Its [thin-market documentation](https://justtcg.com/docs/thin-markets) warns that
+individual bad sales can still distort prices, so condition matching alone is
+not enough.
+[PriceCharting](https://www.pricecharting.com/page/methodology) is a useful
+sold-price cross-check for graded cards, but its ungraded category does not solve
+raw NM-versus-HP valuation. Its
+[API licensing](https://www.pricecharting.com/api-documentation) also restricts
+sharing data with other users without a commercial agreement.
+
+Do not count several mirrors of one source as independent evidence. These
+portfolio numbers estimate market value, not net sale proceeds after fees and
+shipping. Confirm valuable or thinly traded cards against comparable sales.
 
 ## Set completion
 
@@ -636,6 +700,18 @@ its own quantity, purchase date, currency, and total cost in integer cents.
 The current market quote is stored on the product and does not overwrite the
 cost. A missing quote is unknown, not zero. Archive hides a product or a lot
 from the portfolio without deleting it.
+
+Catalog-linked sealed products with **non-archived lots still on hand** refresh
+automatically once their saved quote is at least 24 hours old. The existing hourly
+scheduler checks up to 25 due products at a time, independently of the card-price
+interval. Archived products/lots, fully opened or sold stock, and manual product
+values are excluded. Shared catalog identities reuse a lookup within the pass;
+the PokéWallet adapter's own budgets and cooldowns still apply.
+Missing quotes and provider failures retain the previous value and retry no
+sooner than an hour later. Stock and manual-value ownership are checked again
+before saving a quote, so selling the last unit during a refresh does not update
+that now-empty holding. **Update quote** remains available for an explicit
+owner-triggered refresh. Downloading the catalog alone does not update holdings.
 
 The Collection list shows only products with sealed units on hand by default.
 Enable **Show opened / out of stock** to include products with none remaining,
@@ -777,8 +853,8 @@ New rip pulls use the selected printing's quote, converted to the opening
 currency. When the provider has no quote for that printing (often Reverse
 Holofoil), the line says so and the pull is valued from the card's general
 market price as an estimate. **Value each** on a new line overrides either
-figure; leave it blank to use the market price. Existing recorded pulls are
-not changed.
+figure; leave it blank to use the market price. Opening snapshots and manually
+entered values stay fixed; auto-priced current values follow cached market quotes.
 
 Each card added to a rip gets its own line, so two copies of the same card
 can be recorded as different printings. A line typed up to a larger quantity
@@ -799,6 +875,15 @@ same measure as a smaller one. 0% is even with cost. Green is ahead and red
 is behind. A **$ / %** switch shows the same ranking in money, and best and
 worst follow the measure that is on. The table's Recovery column is the
 share of cost the known pulls cover, so 100% there is even.
+
+**Since open** compares the latest cached market quotes with the frozen values
+recorded when the pulls were added, using the pull's printing and the opening's
+currency. Market-tracked values refresh when the report or opening is read; this
+does not trigger provider requests. Both increases and decreases are included.
+New manually entered prices and bulk totals stay fixed. Existing catalog-linked
+unit prices are migrated as auto-filled prices. For untouched legacy entries,
+the original saved quote also recovers a missing opening snapshot. Other missing
+snapshots remain unknown and are excluded rather than guessed from today's price.
 
 The table groups openings by set, by product type, or **By source**. By source
 counts packs converted out of an ETB, box, or collection under that product,
